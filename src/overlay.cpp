@@ -9,39 +9,22 @@
 
 namespace rt {
 
-// ---------------------------------------------------------------- containers
-// A running container carries the same mark as a running app, and its second line says what a click will do.
-static void markDocker(SceneItem& it, const DockerStates& s, const Connectors& c) {
-  if (it.pin.kind != Pin::Kind::Service || it.pin.service != "docker") return;
-  it.active = false;
-  it.windows = 0;
-  if (!s.l.ok) {
-    it.sub = L"Docker is not running";
-    return;
-  }
-  auto ts = docker::targets(s.l, it.pin.target);
-  int up = 0;
-  for (auto* t : ts) up += t->running();
-  if (ts.empty()) {
-    it.sub = L"Not found in Docker";
-    return;
-  }
-  it.windows = up > 0 ? 1 : 0;
-  std::wstring state = !up ? std::wstring(L"Stopped") : ts.size() > 1 && up < (int)ts.size() ? std::to_wstring(up) + L" of " + std::to_wstring(ts.size()) + L" running" : L"Running";
-  const wchar_t* click = nullptr;
-  switch (dockerClickFor(it.pin, c)) {
-    case DockerClick::Toggle: click = up ? L"click to stop" : L"click to start"; break;
-    case DockerClick::StartOpen: click = up ? L"click to open" : L"click to start"; break;
-    case DockerClick::Start: click = up ? nullptr : L"click to start"; break;
-    case DockerClick::Restart: click = up ? L"click to restart" : L"click to start"; break;
-  }
-  it.sub = click ? state + L" \x00B7 " + click : state;
-}
-
-static void markDocker(SceneModel& m, const DockerStates& s, const Connectors& c) {
+// ---------------------------------------------------------------- what the connectors said
+// A running container, the output in use, an active workflow carry the same mark as a running app; a failed run turns
+// it red; the second line says what a click will do.
+static void markServices(SceneModel& m, const ServiceStates& s, const Connectors& c) {
+  auto one = [&](SceneItem& it) {
+    if (it.pin.kind != Pin::Kind::Service) return;
+    PinState st = serviceState(it.pin, s, c);
+    if (!st.known) return;
+    it.active = false;
+    it.windows = st.on ? 1 : 0;
+    it.alert = st.alert;
+    if (!st.sub.empty()) it.sub = st.sub;
+  };
   for (auto& it : m.items) {
-    markDocker(it, s, c);
-    for (auto& k : it.kids) markDocker(k, s, c);
+    one(it);
+    for (auto& k : it.kids) one(k);
   }
 }
 
@@ -102,10 +85,10 @@ void Overlay::buildScene(bool animate, bool shown) {
   dressLayout(*layout_, cfg, true);
   if (!systemAnimationsEnabled()) layout_->cfg.reduceMotion = true;
   layout_->model = buildModel(cfg, cfg.showRunning || cfg.switchToRunning || cfg.windowsFan ? &wins_ : nullptr);
-  if (shown && wantsDockerStates(cfg.connectors, cfg.profile().pins)) {
+  if (shown && wantsStates(cfg.connectors, cfg.profile().pins)) {
     // What was seen a little while ago shows at once; the fresh answer follows in a few milliseconds.
-    if (states_ && nowSec() - states_->at < 600) markDocker(layout_->model, *states_, cfg.connectors);
-    askDockerStates(cfg.connectors.dockerHost, hwnd_, kStatesMsg, ++statesAsk_);
+    if (states_ && nowSec() - states_->at < 600) markServices(layout_->model, *states_, cfg.connectors);
+    askStates(cfg.connectors, cfg.profile().pins, hwnd_, kStatesMsg);
   }
   HMONITOR hm = MonitorFromRect(&mon_, MONITOR_DEFAULTTONEAREST);
   MONITORINFO mi{};
@@ -178,10 +161,9 @@ bool Overlay::tryOpen(bool byHotkey) {
   moved_ = pressed_ = false;
   wheelAcc_ = 0;
   lastPick_ = {};
-  if (!cfg.startProfile.empty())  // always the same one to begin with
-    for (int i = 0; i < (int)cfg.profiles.size(); i++)
-      if (cfg.profiles[(size_t)i].id == cfg.startProfile && i != cfg.activeProfile) app_.setProfile(i);
-  if (cfg.profile().locked) app_.setProfile(cfg.wheelIndex());  // it was being edited; the wheel never shows it
+  // Where it opens: the anchored layer and profile when anchoring is on, otherwise where it was left (a locked profile,
+  // being edited in the settings, is never shown).
+  if (int want = cfg.openingProfile(); want != cfg.activeProfile) app_.setProfile(want);
   buildScene(false);
   double t1 = nowSec();
 
@@ -766,6 +748,7 @@ void Overlay::onKey(UINT vk, bool shift, bool repeat) {
     case VK_DOWN: nav(NavKey::Down); return;
     case 'Q': switchProfile(-1); return;
     case 'E': switchProfile(1); return;
+    case 'R': switchLayer(shift ? -1 : 1); return;
     case VK_TAB: nav(shift ? NavKey::Prev : NavKey::Next); return;
   }
   if (vk >= '1' && vk <= '9') {
@@ -791,6 +774,23 @@ void Overlay::switchProfile(int dir) {
   app_.setProfile(to);
   if (app_.cfg.sounds) playSound(Sound::Profile, app_.cfg.volume);
   reload(dir);
+}
+
+void Overlay::switchLayer(int dir, int to) {
+  const Config& cfg = app_.cfg;
+  int now = cfg.layerNow();
+  if (to < 0) to = cfg.layerStep(now, dir);
+  else dir = to > now ? 1 : -1;
+  int at = to == now ? -1 : cfg.layerStart(to);
+  if (at < 0) return;  // no other layer has anything to show
+  app_.setProfile(at);
+  if (cfg.sounds) playSound(Sound::Profile, cfg.volume);
+  reload(dir);
+  if (layout_ && visible_) {
+    layout_->model.layerShow = true;  // the centre names the layer while it settles
+    layout_->tabsHold = 1.4f;
+  }
+  logf("overlay: layer %d of %d", to + 1, (int)cfg.layers.size());
 }
 
 void Overlay::switchTo(int index) {
@@ -856,34 +856,18 @@ void Overlay::contextMenu(POINT sp) {
   bool has = it && !it->isGroup();
   if (it) pin = it->pin;
   if (it) win = it->hwnd;
-  enum { kNew = 1, kAdmin, kWhere, kRemove, kClose, kPinCurrent, kSettings, kUngroup, kProfile0 = 100, kService0 = 900, kSkin0 = 1000 };
+  enum { kNew = 1, kAdmin, kWhere, kRemove, kClose, kPinCurrent, kSettings, kUngroup, kProfile0 = 100, kLayer0 = 800, kService0 = 900, kSkin0 = 1000 };
   std::vector<std::string> skinIds{std::string()};
   std::vector<std::string> verbs;  // what the service entries ask for
   HMENU m = CreatePopupMenu();
   if (has && !win && pin.kind == Pin::Kind::Service) {
-    if (pin.service == "docker") {
-      int up = -1, all = 0;  // -1: not known
-      if (states_ && states_->l.ok) {
-        auto ts = docker::targets(states_->l, pin.target);
-        all = (int)ts.size();
-        if (all) up = 0;
-        for (auto* t : ts) up += t->running();
-      }
-      AppendMenuW(m, MF_STRING | (up >= 0 && up == all ? MF_GRAYED : 0), kService0, L"Start");
-      AppendMenuW(m, MF_STRING | (up == 0 ? MF_GRAYED : 0), kService0 + 1, L"Stop");
-      AppendMenuW(m, MF_STRING | (up == 0 ? MF_GRAYED : 0), kService0 + 2, L"Restart");
-      AppendMenuW(m, MF_STRING, kService0 + 3, L"Open its web page");
-      verbs = {"start", "stop", "restart", "page"};
-    } else if (pin.service == "github") {
-      static const wchar_t* const names[] = {L"Open the repository", L"Releases", L"Issues", L"Pull requests", L"Actions"};
-      int now = (int)repoOpensFor(pin, app_.cfg.connectors);
-      for (int i = 0; i < 5; i++) {
-        AppendMenuW(m, MF_STRING, kService0 + (UINT)i, names[i]);
-        verbs.push_back(kRepoVerbs[i]);
-      }
-      SetMenuDefaultItem(m, kService0 + (UINT)now, FALSE);
+    for (auto& v : serviceVerbs(pin, app_.cfg.connectors, states_.get())) {
+      if (verbs.size() >= 90) break;
+      AppendMenuW(m, MF_STRING | (v.enabled ? 0 : MF_GRAYED), kService0 + (UINT)verbs.size(), v.label.c_str());
+      if (v.preferred) SetMenuDefaultItem(m, kService0 + (UINT)verbs.size(), FALSE);
+      verbs.push_back(v.verb);
     }
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    if (!verbs.empty()) AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   } else if (has && !win) {
     AppendMenuW(m, MF_STRING, kNew, it->windows ? L"Open new window" : L"Open");
     if (pin.kind != Pin::Kind::Url) AppendMenuW(m, MF_STRING, kAdmin, L"Run as administrator");
@@ -900,11 +884,25 @@ void Overlay::contextMenu(POINT sp) {
   }
   if (it) AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, MF_STRING, kPinCurrent, L"Pin the app I was using");
-  if (app_.cfg.unlockedCount() > 1) {
+  const Config& cfg = app_.cfg;
+  int layer = cfg.layerNow(), shown = 0;
+  for (int l = 0; l < (int)cfg.layers.size(); l++) shown += cfg.layerStart(l) >= 0;
+  if (shown > 1) {  // the layers that have something to show
     HMENU sub = CreatePopupMenu();
-    for (size_t i = 0; i < app_.cfg.profiles.size(); i++)
-      if (!app_.cfg.profiles[i].locked) AppendMenuW(sub, MF_STRING | ((int)i == app_.cfg.activeProfile ? MF_CHECKED : 0), kProfile0 + i, app_.cfg.profiles[i].name.c_str());
-    AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, L"Profile");
+    for (int l = 0; l < (int)cfg.layers.size() && l < 90; l++)
+      if (cfg.layerStart(l) >= 0) AppendMenuW(sub, MF_STRING | (l == layer ? MF_CHECKED : 0), kLayer0 + (UINT)l, cfg.layers[(size_t)l].name.c_str());
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, L"Layer");
+  }
+  if (int n = (int)cfg.layerProfiles(layer).size(); n > 1 || cfg.unlockedCount() > 1) {  // the profiles on this layer
+    HMENU sub = CreatePopupMenu();
+    int count = 0;
+    for (int i : cfg.layerProfiles(layer))
+      if (!cfg.profiles[(size_t)i].locked && i < 600) {
+        AppendMenuW(sub, MF_STRING | (i == cfg.activeProfile ? MF_CHECKED : 0), kProfile0 + (UINT)i, cfg.profiles[(size_t)i].name.c_str());
+        count++;
+      }
+    if (count > 1) AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, L"Profile");
+    else DestroyMenu(sub);
   }
   if (HMENU sub = CreatePopupMenu()) {
     AppendMenuW(sub, MF_STRING | (app_.cfg.skinNow().empty() ? MF_CHECKED : 0), kSkin0, L"No skin");
@@ -970,6 +968,9 @@ void Overlay::contextMenu(POINT sp) {
             layout_->pointer(cursorLocal());
           }
         }
+      } else if (cmd >= kLayer0 && cmd < kService0) {
+        int to = (int)(cmd - kLayer0), now = app_.cfg.layerNow();
+        if (to != now) switchLayer(0, to);
       } else if (cmd >= kProfile0) {
         switchTo((int)(cmd - kProfile0));
       }
@@ -984,13 +985,17 @@ LRESULT Overlay::handle(UINT m, WPARAM w, LPARAM l) {
       return 0;
     case kShotMsg: captureArrived((void*)l); return 0;
     case kStatesMsg: {
-      std::unique_ptr<DockerStates> s((DockerStates*)l);
-      int up = 0;
-      for (auto& c : s->l.list) up += c.running();
-      logf("overlay: docker %s, %zu containers, %d running", s->l.ok ? "answers" : "does not answer", s->l.list.size(), up);
+      std::unique_ptr<ServiceStates> s((ServiceStates*)l);
+      if (s->docker) {
+        int up = 0;
+        for (auto& c : s->containers.list) up += c.running();
+        logf("overlay: docker %s, %zu containers, %d running", s->containers.ok ? "answers" : "does not answer", s->containers.list.size(), up);
+      }
+      if (s->sound) logf("overlay: %zu sound outputs", s->outputs.size());
+      if (s->n8n) logf("overlay: n8n %s, %zu workflows", s->flows.ok ? "answers" : "does not answer", s->flows.list.size());
       states_ = std::move(s);  // the newest there is, whichever opening asked: one question is out at a time
       if (visible_ && layout_ && !layout_->closing) {
-        markDocker(layout_->model, *states_, app_.cfg.connectors);
+        markServices(layout_->model, *states_, app_.cfg.connectors);
         busy_ = dirty_ = true;
       }
       return 0;
@@ -1046,7 +1051,9 @@ LRESULT Overlay::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_MBUTTONUP:
       if (layout_ && !layout_->closing) {
         pointerTo(at());
-        commit(layout_->pick(), true, false);
+        Pick p = layout_->pick();
+        if (p.valid()) commit(p, true, false);       // on an item: a new window of it
+        else if (!layout_->outside(at())) switchLayer(1);  // on the centre: the next layer (out on the screen: nothing)
       }
       return 0;
     case WM_RBUTTONUP:

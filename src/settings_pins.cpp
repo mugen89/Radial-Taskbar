@@ -306,6 +306,17 @@ void SettingsWindow::askForLogo(const std::string& id) {
     if (github::validUser(owner)) app_.fetchLogo(id, L"https://github.com/" + owner + L".png?size=192", p->icon, true);
     return;
   }
+  if (p->kind == Pin::Kind::Service && p->service == "folders") {  // a logo the project carries
+    std::wstring pic = folders::projectPicture(p->target);
+    std::string bytes;
+    if (pic.empty() || !isPictureFile(pic) || !readFile(pic, bytes)) say(L"The project carries no logo or icon of its own. Choose a picture instead");
+    else takePicture(id, bytes, p->name);
+    return;
+  }
+  if (p->kind == Pin::Kind::Service && p->service == "n8n") {  // n8n's own
+    if (n8n::validBase(app_.cfg.connectors.n8nUrl)) app_.fetchLogo(id, app_.cfg.connectors.n8nUrl, p->icon);
+    return;
+  }
   if (p->kind == Pin::Kind::Service && p->service == "docker") {  // whatever its own page offers
     std::wstring page;
     for (auto& it : src_[kSrcDocker].items)
@@ -386,16 +397,18 @@ float SettingsWindow::picturePanel(float x, float y, float w, const Pin& pin) {
   RectF well = RectF::xywh(x, y, 72, 72);
   pictureWell(well, pin);
   float bx = well.r + 14, bw = x + w - bx;
-  bool dk = pin.kind == Pin::Kind::Service && pin.service == "docker", gh = pin.kind == Pin::Kind::Service && pin.service == "github";
-  int n = url || dk || gh ? 3 : 2;
+  Svc svc = pin.kind == Pin::Kind::Service ? serviceOf(pin.service) : Svc::Count;
+  bool dk = svc == Svc::Docker, gh = svc == Svc::Github, fo = svc == Svc::Folders, nn = svc == Svc::N8n;
+  int n = url || dk || gh || fo || nn ? 3 : 2;
   float one = (bw - 6.f * (n - 1)) / n;
   struct B { const wchar_t* g; const wchar_t* t; };
-  B bs[] = {{L"\xEB9F", L"Choose"}, {L"\xE77F", L"Paste"}, {gh ? L"\xE77B" : L"\xE774", dk ? L"Its logo" : gh ? L"Avatar" : L"From site"}};
+  B bs[] = {{L"\xEB9F", L"Choose"}, {L"\xE77F", L"Paste"}, {gh ? L"\xE77B" : L"\xE774", dk || fo ? L"Its logo" : gh ? L"Avatar" : nn ? L"n8n's" : L"From site"}};
   for (int i = 0; i < n; i++) {
     RectF b = RectF::xywh(bx + i * (one + 6), y, one, 34);
     bool icon = one > 92.f;
     const wchar_t* tips[] = {L"A picture, an icon or a program", L"A picture you copied, or its address (Ctrl+V)",
-                             dk ? L"The logo its web page offers, while it runs" : gh ? L"The picture of its owner on GitHub" : L"Get the logo and name from the website"};
+                             dk ? L"The logo its web page offers, while it runs" : gh ? L"The picture of its owner on GitHub" : fo ? L"A logo or icon the project itself carries"
+                             : nn ? L"n8n's own logo" : L"Get the logo and name from the website"};
     ui.tooltip(b, tips[i]);
     if (ui.button(ui.id("picb", i), b, bs[i].t, Btn::Standard, icon ? bs[i].g : nullptr, !busy)) {
       after([this, id, i] {
@@ -452,14 +465,20 @@ float SettingsWindow::profileBar(RectF r) {
   };
   if (tool("pdel", L"\xE74D", onlyOpen && n > 1 ? L"The wheel needs one profile that is not locked" : L"Delete profile", n > 1 && !onlyOpen))
     after([this] { removeProfile(app_.cfg.activeProfile); });
-  if (tool("pright", L"\xE76C", L"Move right", i + 1 < n)) {
-    std::swap(k.profiles[(size_t)i], k.profiles[(size_t)i + 1]);
-    k.activeProfile++;
+  auto neighbour = [&](int dir) {  // the next profile on the same layer that way
+    for (int q = i + dir; q >= 0 && q < n; q += dir)
+      if (k.layerOf(q) == k.layerOf(i)) return q;
+    return -1;
+  };
+  int before = neighbour(-1), behind = neighbour(1);
+  if (tool("pright", L"\xE76C", L"Move right", behind >= 0)) {
+    std::swap(k.profiles[(size_t)i], k.profiles[(size_t)behind]);
+    k.activeProfile = behind;
     changed(true);
   }
-  if (tool("pleft", L"\xE76B", L"Move left", i > 0)) {
-    std::swap(k.profiles[(size_t)i], k.profiles[(size_t)i - 1]);
-    k.activeProfile--;
+  if (tool("pleft", L"\xE76B", L"Move left", before >= 0)) {
+    std::swap(k.profiles[(size_t)i], k.profiles[(size_t)before]);
+    k.activeProfile = before;
     changed(true);
   }
   if (tool("pcopy", L"\xE8C8", L"Duplicate profile", true)) {
@@ -503,7 +522,21 @@ float SettingsWindow::profileBar(RectF r) {
     return c;
   };
   tabRects_.clear();
-  for (int j = 0; j < n; j++) {
+  // With layers, each one's name comes before its profiles.
+  std::vector<int> order;  // -1 - l: the name of layer l
+  for (int l = 0; l < (int)k.layers.size(); l++) {
+    if (k.layers.size() > 1) order.push_back(-1 - l);
+    for (int j : k.layerProfiles(l)) order.push_back(j);
+  }
+  for (int j : order) {
+    if (j < 0) {
+      const std::wstring& nm = k.layers[(size_t)(-1 - j)].name;
+      RectF c = place(std::min(170.f, ui.textWidth(nm, 11.5f, 600) + 26));
+      ui.glyph(RectF::xywh(c.l, c.t, 16, c.h()), L"\xE81E", 11.f, ui.pal.faint);
+      ui.text(RectF(c.l + 18, c.t, c.r, c.b), nm, 11.5f, ui.pal.faint, 600);
+      ui.tooltip(c, L"A layer: the wheel shows its profiles together. Layers are set on the Profiles page");
+      continue;
+    }
     Profile& p = k.profiles[(size_t)j];
     if (naming_ == j) {
       bool enter = false;
@@ -531,7 +564,7 @@ float SettingsWindow::profileBar(RectF r) {
       nameBuf_ = p.name;
       ui.focusOn(ui.id("profname"));
     } else if (ui.press(id, c) && !on) {
-      k.activeProfile = j;
+      k.useProfile(j);
       selected_.clear();
       changed(true);
     }
@@ -555,6 +588,7 @@ float SettingsWindow::profileBar(RectF r) {
     p.id = newId();
     p.name = L"Profile " + std::to_wstring(k.profiles.size() + 1);
     p.color = Color::hex(kProfileColors[k.profiles.size() % 8]);
+    p.layer = k.profile().layer;  // on the layer in use
     k.profiles.push_back(p);
     k.activeProfile = (int)k.profiles.size() - 1;
     naming_ = k.activeProfile;
@@ -1115,8 +1149,7 @@ void SettingsWindow::addArea(RectF in, RectF zone, const Pin* group) {
     return;
   }
   if (source_ != kSrcApps) {
-    static const char* const service[] = {"", "docker", "github"};
-    if (app_.cfg.connectors.on(service[source_])) {
+    if (source_ < kSrcCount && serviceOn(app_.cfg.connectors, svcOf(source_))) {
       serviceList(RectF(in.l, y, in.r, in.b), group);
       return;
     }

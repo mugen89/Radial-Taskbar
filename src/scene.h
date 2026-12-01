@@ -14,16 +14,22 @@ struct SceneItem {
   std::wstring label, sub, iconKey;
   int windows = 0;             // open windows belonging to this pin
   bool active = false;         // owns the window that was in front
+  bool alert = false;          // something went wrong with it (a failed run): its mark turns red
   HWND hwnd = nullptr;         // set when the entry stands for one specific window
   std::vector<SceneItem> kids; // group members, or the open windows of a running app
   bool isGroup() const { return pin.kind == Pin::Kind::Group; }
+  bool marked() const { return windows > 0 || alert; }
 };
+constexpr Color kAlertMark = Color::hex(0xFF5A5F);
 
 struct SceneModel {
   std::vector<SceneItem> items;
   std::wstring profileName;
   Color profileColor = Color::hex(0x4CA8FF);
   int profileIndex = 0, profileCount = 1;
+  std::wstring layerName;      // the layer shown, when there is more than one
+  int layerCount = 1;          // layers the wheel can show
+  bool layerShow = false;      // just arrived on it: the centre names it for a moment
   struct Tab {
     std::wstring name;
     Color color;

@@ -19,13 +19,8 @@ static SceneItem makeItem(const Config& cfg, const Pin& pin, const WindowList* r
     it.sub = std::to_wstring(it.kids.size()) + (it.kids.size() == 1 ? L" item" : L" items");
     return it;
   }
-  if (pin.kind == Pin::Kind::Service) {  // what runs arrives a moment later (Overlay::dockerStates)
-    if (pin.service == "docker") {
-      it.sub = pin.target.rfind(L"compose:", 0) == 0 ? L"Compose project" : L"Container";
-    } else if (pin.service == "github") {
-      static const wchar_t* const opens[] = {L"Repository", L"Releases", L"Issues", L"Pull requests", L"Actions"};
-      it.sub = opens[(int)repoOpensFor(pin, cfg.connectors)];
-    }
+  if (pin.kind == Pin::Kind::Service) {  // what runs arrives a moment later (Overlay, ServiceStates)
+    it.sub = serviceSub(pin, cfg.connectors);
     return it;
   }
   if (running) {
@@ -64,16 +59,20 @@ SceneModel buildModel(const Config& cfg, const WindowList* running) {
   m.profileName = p.name;
   m.profileColor = p.color;
   LayoutType shows = cfg.layoutFor(p);
+  int layer = cfg.layerOf(cfg.activeProfile);
   for (int i = 0; i < (int)cfg.profiles.size(); i++) {
     auto& q = cfg.profiles[(size_t)i];
-    if (q.locked && i != cfg.activeProfile) continue;  // locked ones stay out
+    // the centre stays one size between profiles that look alike, on every layer; another arrangement redraws anyway
+    if (cfg.layoutFor(q) == shows) m.ringFor = std::max(m.ringFor, (int)q.pins.size());
+    if ((q.locked && i != cfg.activeProfile) || cfg.layerOf(i) != layer) continue;  // locked ones and other layers stay out
     if (i == cfg.activeProfile) m.profileIndex = (int)m.tabs.size();
     m.tabs.push_back({q.name, q.color, (int)q.pins.size()});
     m.tabProfile.push_back(i);
-    // the centre stays one size between profiles that look alike; another arrangement redraws everything anyway
-    if (cfg.layoutFor(q) == shows) m.ringFor = std::max(m.ringFor, (int)q.pins.size());
   }
   m.profileCount = (int)m.tabs.size();
+  m.layerCount = 0;
+  for (int l = 0; l < (int)cfg.layers.size(); l++) m.layerCount += cfg.layerStart(l) >= 0;
+  if (layer < (int)cfg.layers.size()) m.layerName = cfg.layers[(size_t)layer].name;
   for (auto& pin : p.pins)
     if (pinShown(cfg.connectors, pin)) m.items.push_back(makeItem(cfg, pin, running, true));
   return m;
@@ -253,8 +252,9 @@ bool Layout::tickDots(float dt) {
   }
   int show = hotDot_ >= 0 ? hotDot_ : tabsHold > 0 && n ? model.profileIndex : -1;
   if (show >= 0 && show < n) {
-    dotName_ = model.tabs[(size_t)show].name;
-    dotSub_ = show == model.profileIndex ? L"In use now" : countText(model.tabs[(size_t)show].items);
+    bool layer = model.layerShow && show == model.profileIndex && hotDot_ < 0;  // just arrived on another layer: name it
+    dotName_ = layer ? model.layerName : model.tabs[(size_t)show].name;
+    dotSub_ = layer ? model.tabs[(size_t)show].name : show == model.profileIndex ? L"In use now" : countText(model.tabs[(size_t)show].items);
   }
   float want = show >= 0 && !closing ? 1.f : 0.f;
   if (dotTag_ != want) {
@@ -499,7 +499,7 @@ void Layout::entryVars(const SceneItem& it, const Entry& e) const {
   v[vA] = e.turn;
   v[vSpan] = 360.f / std::max(1, e.count);
   v[vRing] = 0;
-  v[vRunning] = cfg.showRunning && it.windows > 0 && !it.hwnd ? 1.f : 0.f;
+  v[vRunning] = cfg.showRunning && it.marked() && !it.hwnd ? 1.f : 0.f;
   v[vWindows] = (float)it.windows;
   v[vActive] = cfg.showRunning && it.active ? 1.f : 0.f;
   v[vGroup] = it.isGroup() ? 1.f : 0.f;
@@ -531,10 +531,10 @@ void Layout::drawEntry(Painter& p, const Backdrop* bd, const SceneItem& it, V2 c
     drawTile(p, bd, c, half, e.hot, e.alpha);
     drawIcon(p, it, c, iconPx * e.scale * lerp(1.f, st.iconZoom, saturate(e.hot)), e.alpha * lerp(0.94f, 1.f, saturate(e.hot)), saturate(e.hot));
   }
-  if (marks && cfg.showRunning && it.windows > 0 && !it.hwnd) {
-    int dots = std::min(3, it.windows);
+  if (marks && cfg.showRunning && it.marked() && !it.hwnd) {
+    int dots = std::min(3, std::max(1, it.windows));
     float y = c.y + half + 5.f * s;
-    if (it.active) p.rrect(RectF::xywh(c.x - 8.f * s, y - 1.5f * s, 16.f * s, 3.f * s), 1.5f * s, st.accent.withA(e.alpha));
+    if (it.active || it.alert) p.rrect(RectF::xywh(c.x - 8.f * s, y - 1.5f * s, 16.f * s, 3.f * s), 1.5f * s, (it.alert ? kAlertMark : st.accent).withA(e.alpha));
     else
       for (int i = 0; i < dots; i++) p.circle({c.x + (i - (dots - 1) * 0.5f) * 7.f * s, y}, 1.9f * s, st.text.withA(0.75f * e.alpha));
   }
@@ -852,8 +852,8 @@ void Layout::drawFlyout(Painter& p, const Backdrop* bd, const Flyout& f, const S
     }
     if (hot > 0.01f) drawTile(p, nullptr, q, f.icon * 0.72f * k, hot, a);
     drawIcon(p, owner.kids[i], q, f.icon * k * lerp(1.f, 1.f + (st.iconZoom - 1.f) * 0.6f, saturate(hot)), a, saturate(hot));
-    if (cfg.showRunning && owner.kids[i].windows > 0)
-      p.circle({q.x, q.y + f.icon * 0.66f}, 1.9f * env.s, (owner.kids[i].active ? st.accent : st.text.withA(0.75f)).alpha(a));
+    if (cfg.showRunning && owner.kids[i].marked())
+      p.circle({q.x, q.y + f.icon * 0.66f}, 1.9f * env.s, (owner.kids[i].alert ? kAlertMark : owner.kids[i].active ? st.accent : st.text.withA(0.75f)).alpha(a));
   }
   if (f.caption > 0) {
     std::wstring t = f.hotKid >= 0 && f.hotKid < (int)owner.kids.size() ? owner.kids[(size_t)f.hotKid].label : owner.label;

@@ -13,6 +13,11 @@ struct Change {
   std::vector<const wchar_t*> lines;
 };
 const Change kChanges[] = {
+    {L"1.4.0", L"December 2026",
+     {L"Layers: every profile belongs to a layer, and the wheel shows one layer at a time. Scrolling, Q and E move between its profiles; a click of the mouse wheel on the centre, or R, moves to the next layer (Settings > Profiles).",
+      L"Anchoring: the wheel can always open on the same layer, and each layer can always start on the same profile. With both, it always starts from the same place. What used to be \"The wheel opens on\" carries over.",
+      L"Four more connectors: project folders (open them in VS Code, Explorer or a terminal), games from Steam, Epic Games and GOG, sound outputs (one click switches between speakers and headset), and n8n workflows (open, run, switch on or off; a failed last run is marked in red).",
+      L"Every connector is now off until you turn it on. The \x2026 button on the Pins page leads to Connectors while none is."}},
     {L"1.3.0", L"December 2026",
      {L"Connectors, a new page in the settings: pin Docker containers, whole Compose projects and GitHub repositories. Each service has its own switch, and every section folds away.",
       L"On the Pins page, the \x2026 button beside Taskbar lists your containers or repositories to add.",
@@ -151,22 +156,37 @@ void SettingsWindow::pageProfiles(RectF) {
     }
   }
 
+  layerCards();
+
   section(L"Profiles", L"Each can use the main skin and arrangement, or its own. A locked profile stays off the wheel.");
   float lw = c_.w > 700 ? 92.f : 0.f;  // room for the words Skin and Arrangement beside the lists
+  bool layered = k.layers.size() > 1;
   for (int i = 0; i < (int)k.profiles.size(); i++) {
     Profile& p = k.profiles[(size_t)i];
-    RectF r = RectF::xywh(c_.x, c_.y, c_.w, 92);
-    c_.y += 96;
+    RectF r = RectF::xywh(c_.x, c_.y, c_.w, layered ? 128.f : 92.f);
+    c_.y += r.h() + 4;
     if (r.b < ui.view.t - 100 || r.t > ui.view.b + 100) continue;
     ui.card(r, 8);
     if (i == k.activeProfile) ui.p->rrect(RectF(r.l, r.t + 12, r.l + 3, r.b - 12), 1.5f, p.color);
     RectF pic = RectF::xywh(r.l + 10, r.cy() - 25, 66, 50);
     skinThumb(pic, k.skinFor(p));
-    RectF cb(r.r - 14 - cw, r.t + 10, r.r - 14, r.t + 42);   // skin
-    RectF cl(r.r - 14 - cw, r.b - 42, r.r - 14, r.b - 10);   // arrangement
+    RectF cb(r.r - 14 - cw, r.t + 10, r.r - 14, r.t + 42);                                         // skin
+    RectF cl = layered ? RectF(cb.l, r.t + 48, cb.r, r.t + 80) : RectF(cb.l, r.b - 42, cb.r, r.b - 10);  // arrangement
+    RectF cy(cb.l, r.t + 86, cb.r, r.t + 118);                                                     // layer
     if (lw > 0) {
       ui.text(RectF(cb.l - lw, cb.t, cb.l - 10, cb.b), L"Skin", 12.5f, ui.pal.dim, 400, Align::Right);
       ui.text(RectF(cl.l - lw, cl.t, cl.l - 10, cl.b), L"Arrangement", 12.5f, ui.pal.dim, 400, Align::Right);
+      if (layered) ui.text(RectF(cy.l - lw, cy.t, cy.l - 10, cy.b), L"Layer", 12.5f, ui.pal.dim, 400, Align::Right);
+    }
+    if (layered) {
+      std::vector<std::wstring> yopts;
+      for (auto& l : k.layers) yopts.push_back(l.name);
+      int yidx = k.layerOf(i);
+      if (ui.combo(ui.id("player", i), cy, yidx, yopts) && yidx >= 0 && yidx < (int)k.layers.size() && k.layers[(size_t)yidx].id != p.layer) {
+        p.layer = k.layers[(size_t)yidx].id;
+        k.sanitize();  // an anchor it was may no longer fit its old layer
+        changed(true);
+      }
     }
     std::vector<std::wstring> lopts{L"Use main (" + std::wstring(layoutTitle(k.layout)) + L")"};
     lopts.insert(lopts.end(), arrangements.begin(), arrangements.end());
@@ -199,22 +219,148 @@ void SettingsWindow::pageProfiles(RectF) {
     }
   }
 
-  section(L"Switching");
-  {
-    std::vector<std::wstring> opts{L"The one used last"};
+  section(L"Where the wheel opens", L"Without anchors it opens where you left it.");
+  bool several = k.layers.size() > 1;  // with one layer, anchoring it means nothing (the setting is kept)
+  if (several) toggleRow("anclayer", L"Anchor the layer", L"The wheel always opens on the same layer", k.anchorLayer);
+  if (several && k.anchorLayer) {
+    std::vector<std::wstring> opts;
     int idx = 0;
-    for (size_t i = 0; i < k.profiles.size(); i++) {
-      opts.push_back(k.profiles[i].name + (k.profiles[i].locked ? L"  (locked)" : L""));
-      if (k.profiles[i].id == k.startProfile) idx = (int)i + 1;
+    for (size_t l = 0; l < k.layers.size(); l++) {
+      opts.push_back(k.layers[l].name);
+      if (k.layers[l].id == k.startLayer) idx = (int)l;
     }
-    RectF r = row(L"The wheel opens on", L"Always the same profile, or the one you used last", 240);
-    if (ui.combo(ui.id("startprof"), r, idx, opts) && idx >= 0) {
-      k.startProfile = idx == 0 ? std::string() : k.profiles[(size_t)idx - 1].id;
+    RectF r = row(L"The layer it opens on", L"When that one is deleted: the first layer", 240);
+    if (ui.combo(ui.id("startlayer"), r, idx, opts) && idx >= 0 && idx < (int)k.layers.size()) {
+      k.startLayer = k.layers[(size_t)idx].id;
       changed();
     }
   }
+  toggleRow("ancprof", L"Anchor the profile",
+            several ? L"Each layer starts on the same profile: the one chosen under Layers above, or its first"
+                    : L"The wheel always starts on the same profile: the one chosen under Layers above, or the first",
+            k.anchorProfile);
+  if (several && k.anchorLayer && k.anchorProfile) para(L"Both anchored: the wheel always starts from the same place.", 12.5f, 400);
+
+  section(L"Switching");
   toggleRow("revscroll", L"Reverse scroll direction", L"Turning the mouse wheel down goes back a profile instead of forward", k.reverseScroll);
   toggleRow("hubp2", L"Profiles around the centre", L"Click one to switch to it. Q and E switch too", k.hubProfiles);
+}
+
+// The layers: their names and order, and the profile each one starts on while profiles are anchored.
+void SettingsWindow::layerCards() {
+  Config& k = app_.cfg;
+  section(L"Layers", L"The wheel shows one layer at a time: scroll for its profiles, click the mouse wheel on the centre or press R for the next layer.");
+  float cw = std::min(250.f, c_.w * 0.34f);
+  int n = (int)k.layers.size();
+  for (int l = 0; l < n; l++) {
+    Layer& lay = k.layers[(size_t)l];
+    std::vector<int> ps = k.layerProfiles(l);
+    RectF r = RectF::xywh(c_.x, c_.y, c_.w, 60);
+    c_.y += 64;
+    ui.card(r, 8);
+    bool here = l == k.layerNow();
+    if (here) ui.p->rrect(RectF(r.l, r.t + 12, r.l + 3, r.b - 12), 1.5f, ui.pal.accent);
+    ui.glyph(RectF::xywh(r.l + 12, r.t, 26, r.h()), L"\xE81E", 16.f, here ? ui.pal.accent : ui.pal.dim);
+    float bx = r.r - 12;
+    auto tool = [&](const char* key, const wchar_t* g, const wchar_t* tip, bool en) {
+      RectF b(bx - 32, r.cy() - 16, bx, r.cy() + 16);
+      bx -= 34;
+      return ui.iconButton(ui.id(key, l), b, g, tip, en, 12.f);
+    };
+    if (tool("ldel", L"\xE74D", n > 1 ? L"Delete this layer: its profiles move to another one" : L"There is always one layer", n > 1)) after([this, l] { removeLayer(l); });
+    if (tool("ldown", L"\xE70D", L"Move down: switching goes through the layers in this order", l + 1 < n))
+      after([this, l] {
+        if (l + 1 < (int)app_.cfg.layers.size()) std::swap(app_.cfg.layers[(size_t)l], app_.cfg.layers[(size_t)l + 1]);
+        changed(true);
+      });
+    if (tool("lup", L"\xE70E", L"Move up: switching goes through the layers in this order", l > 0))
+      after([this, l] {
+        if (l > 0 && l < (int)app_.cfg.layers.size()) std::swap(app_.cfg.layers[(size_t)l], app_.cfg.layers[(size_t)l - 1]);
+        changed(true);
+      });
+    if (tool("lname", L"\xE8AC", L"Rename", true)) {
+      namingLayer_ = l;
+      layerBuf_ = lay.name;
+      ui.focusOn(ui.id("layername"));
+    }
+    RectF cb(bx - 6 - cw, r.cy() - 16, bx - 6, r.cy() + 16);
+    bool anchor = k.anchorProfile && !ps.empty();
+    if (anchor) {  // the profile it starts on
+      std::vector<std::wstring> opts{L"Starts on its first profile"};
+      int idx = 0;
+      for (size_t q = 0; q < ps.size(); q++) {
+        opts.push_back(L"Starts on " + k.profiles[(size_t)ps[q]].name);
+        if (k.profiles[(size_t)ps[q]].id == lay.anchor) idx = (int)q + 1;
+      }
+      if (ui.combo(ui.id("lanchor", l), cb, idx, opts) && idx >= 0 && idx <= (int)ps.size()) {
+        lay.anchor = idx == 0 ? std::string() : k.profiles[(size_t)ps[(size_t)idx - 1]].id;
+        changed();
+      }
+    }
+    float tr = anchor ? cb.l - 10 : bx - 6;
+    if (namingLayer_ == l) {
+      bool enter = false;
+      uint32_t id = ui.id("layername");
+      ui.textBox(id, RectF(r.l + 46, r.cy() - 16, tr, r.cy() + 16), layerBuf_, L"Layer name", nullptr, &enter);
+      if (enter || !ui.focused(id)) {
+        std::wstring nm = trim(layerBuf_).substr(0, 40);
+        if (!nm.empty() && nm != lay.name) {
+          lay.name = nm;
+          changed(true);
+        }
+        namingLayer_ = -1;
+        ui.clearFocus();
+      }
+      continue;
+    }
+    ui.text(RectF(r.l + 46, r.t + 9, tr, r.t + 31), lay.name, 14.f, ui.pal.text, 600);
+    std::wstring sub;
+    if (ps.empty()) sub = L"No profiles yet: choose this layer on a profile below";
+    for (size_t q = 0; q < ps.size() && q < 4; q++) sub += (q ? L", " : L"") + k.profiles[(size_t)ps[q]].name;
+    if (ps.size() > 4) sub += L" and " + std::to_wstring(ps.size() - 4) + L" more";
+    if (k.anchorLayer && (k.startLayer == lay.id || (k.layerIndex(k.startLayer) < 0 && l == 0))) sub += L"  \x00B7  the wheel opens here";
+    ui.text(RectF(r.l + 46, r.t + 30, tr, r.b - 8), sub, 12.f, ui.pal.dim);
+    if (ui.hot(RectF(r.l + 46, r.t + 6, tr, r.b - 6)) && ui.pressed && ui.dbl) {
+      namingLayer_ = l;
+      layerBuf_ = lay.name;
+      ui.focusOn(ui.id("layername"));
+    }
+  }
+  RectF r = RectF::xywh(c_.x, c_.y, c_.w, 48);
+  c_.y += 52;
+  ui.card(r, 8);
+  if (ui.button(ui.id("layeradd"), RectF(r.l + 10, r.t + 8, r.l + 160, r.b - 8), L"Add a layer", Btn::Standard, L"\xE710")) {
+    k.newLayer(L"Layer " + std::to_wstring(k.layers.size() + 1));
+    namingLayer_ = (int)k.layers.size() - 1;
+    layerBuf_ = k.layers.back().name;
+    ui.focusOn(ui.id("layername"));
+    changed(true);
+  }
+  if (n == 1) ui.text(RectF(r.l + 176, r.t, r.r - 10, r.b), L"With one layer the wheel shows every profile, as before", 12.f, ui.pal.dim);
+}
+
+void SettingsWindow::removeLayer(int index) {
+  Config& k = app_.cfg;
+  if (k.layers.size() < 2 || index < 0 || index >= (int)k.layers.size()) return;
+  std::string gone = k.layers[(size_t)index].id;
+  std::wstring name = k.layers[(size_t)index].name;
+  size_t moving = k.layerProfiles(index).size();
+  int to = index == 0 ? 1 : 0;
+  if (moving) {
+    std::wstring q = L"Delete the layer \"" + name + L"\"? Its " + std::to_wstring(moving) + (moving == 1 ? L" profile moves" : L" profiles move") + L" to \"" +
+                     k.layers[(size_t)to].name + L"\".";
+    if (MessageBoxW(hwnd_, q.c_str(), L"Delete layer", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) != IDOK) return;
+  }
+  int at = k.layerIndex(gone);  // looked up again: the list may have changed while the question was up
+  if (at < 0 || k.layers.size() < 2) return;
+  std::string into = k.layers[at == 0 ? 1 : 0].id;
+  for (auto& p : k.profiles)
+    if (p.layer == gone) p.layer = into;
+  k.layers.erase(k.layers.begin() + at);
+  namingLayer_ = -1;
+  k.sanitize();
+  say(L"Deleted the layer " + name);
+  changed(true);
 }
 
 // ---------------------------------------------------------------- news
@@ -325,7 +471,10 @@ void SettingsWindow::pageHelp(RectF) {
         {L"Профили",
          {L"Всеки профил е отделно колело. Завъртете колелцето на мишката над колелото, натиснете Q и E или кликнете някой от профилите около центъра, за да превключите.",
           L"Заключете профил, който ви трябва само от време на време: с катинара на страниците „Pins“ или „Profiles“. Колелото го пропуска, докато не го отключите.",
-          L"На страницата „Profiles“ всеки профил може да използва основния скин, да е без скин или да има собствен, а също основната подредба или своя собствена (например колело за работа и въртележка за игри). Там можете да обърнете посоката на превъртане и да изберете профил, с който колелото винаги да се отваря."}},
+          L"На страницата „Profiles“ всеки профил може да използва основния скин, да е без скин или да има собствен, а също основната подредба или своя собствена (например колело за работа и въртележка за игри). Там можете и да обърнете посоката на превъртане."}},
+        {L"Слоеве и котви",
+         {L"Всеки профил е на някой слой, а колелото показва по един слой. Превъртането, Q и E минават през профилите на слоя; кликване с колелцето на мишката в центъра или клавишът R минава на следващия слой. Слоевете се създават, преименуват и подреждат на страницата „Profiles“, а слоят на всеки профил се избира в неговата карта.",
+          L"„Anchor the layer“ кара колелото винаги да се отваря на един и същ слой (по подразбиране първия). „Anchor the profile“ кара всеки слой винаги да започва от един и същ профил: избрания в картата на слоя или първия му. Ако избраният профил или слой бъде изтрит, се използва първият. С двете котви колелото винаги започва от едно и също място."}},
         {L"Добавяне и подреждане",
          {L"На страницата „Pins“ изберете инсталирани приложения вдясно или използвайте File, Folder, Website, Group и Taskbar; бутонът \x2026 до тях добавя контейнери и хранилища. Можете и да пуснете файлове, преки пътища или връзки върху този прозорец.",
           L"В Explorer кликнете с десния бутон върху файл или папка и изберете „Add to " RT_NAME L"“ (в Windows 11 под „Show more options“). Десен клик върху бутон в лентата на задачите предлага същото.",
@@ -333,7 +482,8 @@ void SettingsWindow::pageHelp(RectF) {
           L"Групата показва елементите си, когато я посочите в колелото. Докато група е отворена вдясно, всичко, което добавяте, отива направо в нея.",
           L"Кликнете елемент, за да промените името, картинката му или начина, по който се стартира."}},
         {L"Връзки с услуги",
-         {L"Страницата „Connectors“ свързва други услуги: засега Docker и GitHub. Всяка има свой превключвател. Когато е изключена, елементите ѝ остават в списъка, но изчезват от колелото и програмата не се обръща към нея. Всеки раздел се свива, а „Collapse all“ горе вдясно свива всички.",
+         {L"Страницата „Connectors“ свързва други услуги: Docker, GitHub, папки с проекти, игри, звукови изходи и n8n. Всяка е изключена, докато не я включите. Когато е изключена, елементите ѝ остават в списъка, но изчезват от колелото и програмата не се обръща към нея. Всеки раздел се свива, а „Collapse all“ горе вдясно свива всички.",
+          L"Папка с проект се отваря във VS Code, в Explorer или в терминал. Игрите от Steam, Epic Games и GOG се стартират през своя launcher. Звуков изход става изходът по подразбиране с едно кликване, а „Next output“ превключва към следващия при всяко кликване. Работен поток на n8n се отваря, стартира (през своя webhook или форма) или се включва и изключва; ако последното му изпълнение е неуспешно, знакът му става червен.",
           L"На страницата „Pins“ бутонът \x2026 до „Taskbar“ показва какво предлагат: вашите Docker контейнери и Compose проекти или хранилищата ви в GitHub. Кликнете +, за да добавите някое от тях.",
           L"Контейнер в колелото се стартира или спира с едно кликване. На страницата „Connectors“ можете да изберете вместо това стартиране и отваряне на уеб страницата му, само стартиране или рестартиране. Работещите контейнери имат същия знак като работещите приложения, а в центъра пише какво ще направи кликването. Десен клик дава „Start“, „Stop“, „Restart“ и уеб страницата.",
           L"Ако Docker Desktop не работи, кликването първо го стартира и изчаква да е готов. Бележка от иконата в областта за уведомления казва кога контейнерът е стартиран или спрян.",
@@ -363,7 +513,10 @@ void SettingsWindow::pageHelp(RectF) {
         {L"Profiles",
          {L"Each profile is a wheel of its own. Turn the mouse wheel over the wheel, press Q and E, or click one of the profiles around the centre to switch.",
           L"Lock a profile you only need now and then: the padlock on the Pins or Profiles page. The wheel skips it until you unlock it.",
-          L"On the Profiles page every profile can use the main skin, no skin, or one of its own, and the main arrangement or one of its own (a wheel for work, a carousel for games). The scrolling direction can be reversed there too, and the wheel can always open on the same profile."}},
+          L"On the Profiles page every profile can use the main skin, no skin, or one of its own, and the main arrangement or one of its own (a wheel for work, a carousel for games). The scrolling direction can be reversed there too."}},
+        {L"Layers and anchors",
+         {L"Every profile is on a layer, and the wheel shows one layer at a time. Scrolling, Q and E go through the profiles on it; a click of the mouse wheel on the centre, or R, moves to the next layer. Layers are made, renamed and ordered on the Profiles page, and each profile's card says which layer it is on.",
+          L"Anchor the layer: the wheel always opens on the same layer (the first, unless you choose another). Anchor the profile: each layer always starts on the same profile, the one chosen on its card or its first. When the chosen one is deleted, the first is used. With both, the wheel always starts from the same place."}},
         {L"Adding and arranging",
          {L"On the Pins page, pick installed apps on the right, or use File, Folder, Website, Group and Taskbar; the \x2026 button beside them adds containers and repositories. Dropping files, shortcuts or links on this window adds them as well.",
           L"In Explorer, right-click a file or folder and choose Add to " RT_NAME L" (on Windows 11 under Show more options). Right-clicking a button on the taskbar offers the same.",
@@ -371,7 +524,8 @@ void SettingsWindow::pageHelp(RectF) {
           L"A group shows its items when you point at it on the wheel. While a group is open on the right, everything you add goes straight into it.",
           L"Click an item to change its name, its picture, or how it starts."}},
         {L"Connectors",
-         {L"The Connectors page links in other services: Docker and GitHub for now. Each has its own switch. Switched off, its pins stay in your list but leave the wheel, and nothing is asked of it. Every section folds away, and Collapse all at the top right folds them all.",
+         {L"The Connectors page links in other services: Docker, GitHub, project folders, games, sound outputs and n8n. Each one is off until you turn it on. Switched off, its pins stay in your list but leave the wheel, and nothing is asked of it. Every section folds away, and Collapse all at the top right folds them all.",
+          L"A project folder opens in VS Code, Explorer or a terminal. Games from Steam, Epic Games and GOG start through their launcher. A sound output becomes the default with one click, and Next output moves on to the next one with every click. An n8n workflow opens, runs (through its webhook or form) or is switched on or off; when its last run failed, its mark turns red.",
           L"On the Pins page, the \x2026 button beside Taskbar lists what they offer: your Docker containers and Compose projects, or your GitHub repositories. Click + to add one.",
           L"A container on the wheel starts or stops with a click. The Connectors page can make a click start it and open its web page, only start it, or restart it instead. Running containers carry the same mark as running apps, and the centre says what a click will do. Right-click one for Start, Stop, Restart and its web page.",
           L"When Docker Desktop is not running, the click starts it first and waits until it is ready. A note from the tray icon says when a container has started or stopped.",

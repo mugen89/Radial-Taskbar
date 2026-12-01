@@ -577,6 +577,10 @@ class RadialLayout final : public Layout {
       l = model.tabs[(size_t)hotTab_].name;
       sb = hotTab_ == model.profileIndex ? L"In use now" : countText(model.tabs[(size_t)hotTab_].items);
       tab = true;
+    } else if (tabsHold > 0 && model.layerShow) {  // just arrived on another layer
+      l = model.layerName;
+      sb = model.profileName + L" \x00B7 " + countText((int)model.items.size());
+      tab = true;
     } else if (tabsHold > 0 && tabsOn()) {
       l = model.profileName;
       sb = countText((int)model.items.size());
@@ -899,7 +903,7 @@ class RadialLayout final : public Layout {
     v[vA] = mid * 180.f / kPi;
     v[vSpan] = (z.a1 - z.a0) * 180.f / kPi;
     v[vRing] = (float)w.ring;
-    v[vRunning] = cfg.showRunning && it.windows > 0 && !it.hwnd ? 1.f : 0.f;
+    v[vRunning] = cfg.showRunning && it.marked() && !it.hwnd ? 1.f : 0.f;
     v[vWindows] = (float)it.windows;
     v[vActive] = cfg.showRunning && it.active ? 1.f : 0.f;
     v[vGroup] = it.isGroup() ? 1.f : 0.f;
@@ -1027,14 +1031,14 @@ class RadialLayout final : public Layout {
     float mid = (z.a0 + z.a1) * 0.5f;
     Color acc = mix(st.accent, st.accent2, 0.5f - 0.5f * cosf(mid));
     // running marks sit on the hub side
-    if (running && cfg.showRunning && it.windows > 0 && !it.hwnd && a > 0.1f) {
-      int dots = std::min(3, it.windows);
+    if (running && cfg.showRunning && it.marked() && !it.hwnd && a > 0.1f) {
+      int dots = std::min(3, std::max(1, it.windows));
       float r;
       if (st.shape == SlotShape::Wedge || st.shape == SlotShape::Blade || st.shape == SlotShape::None) r = z.rIn + st.hoverGrow * s_ * hot * 0.28f + 7.f * s_;
       else r = (c.center - env.anchor).len() - c.radius + (st.shape == SlotShape::Petal ? -2.f : 7.f) * s_;
-      Color rc = it.active ? acc : st.text;
+      Color rc = it.alert ? kAlertMark : it.active ? acc : st.text;
       float step = 7.f * s_ / std::max(1.f, r);
-      if (it.active) {
+      if (it.active || it.alert) {
         float w = 8.f * s_ / std::max(1.f, r);
         auto arc = arcGeo(env.anchor, r, mid - w, mid + w);
         p.stroke(arc.Get(), rc.withA(a), 3.f * s_, true);
@@ -1175,6 +1179,9 @@ class RadialLayout final : public Layout {
         p.circle(q, (i == model.profileIndex ? 2.6f : 1.8f) * s_, (i == model.profileIndex ? model.profileColor : ink.withA(0.35f)).alpha(a));
       }
     }
+    // the layer, at the bottom of the centre below the buttons (the ring of profiles leaves it free), while there is more than one
+    if ((!art || skin->ownTabs) && model.layerCount > 1 && cfg.hub != HubShow::Empty && R > 78.f * s_ && pages_ <= 1)
+      p.text(model.layerName, label(9.5f * s_, 600), RectF::xywh(c.x - R * 0.45f, c.y + R * 0.9f - 6.5f * s_, R * 0.9f, 13.f * s_), ink.withA(0.5f * alpha));
     if (pages_ > 1) {
       float pw = 9.f * s_;
       for (int i = 0; i < pages_ && pages_ < 14; i++) {

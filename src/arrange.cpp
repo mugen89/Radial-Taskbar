@@ -994,9 +994,9 @@ class CardsLayout final : public FreeLayout {
     TextStyle ts = label(11.5f * s_ * k, 600);
     ts.wrap = true;
     p.text(it.label, ts, RectF(r.l + 6 * s_, r.b - h * 0.27f, r.r - 6 * s_, r.b - 5 * s_), tc.withA(0.95f * a));
-    if (cfg.showRunning && it.windows > 0) {
-      int dots = std::min(3, it.windows);
-      for (int j = 0; j < dots; j++) p.circle({t.pos.x + (j - (dots - 1) * 0.5f) * 8.f * s_, r.t + 10.f * s_}, (it.active ? 3.f : 2.2f) * s_, (it.active ? st.accent : tc.withA(0.7f)).alpha(a));
+    if (cfg.showRunning && it.marked()) {
+      int dots = std::min(3, std::max(1, it.windows));
+      for (int j = 0; j < dots; j++) p.circle({t.pos.x + (j - (dots - 1) * 0.5f) * 8.f * s_, r.t + 10.f * s_}, (it.active || it.alert ? 3.f : 2.2f) * s_, (it.alert ? kAlertMark : it.active ? st.accent : tc.withA(0.7f)).alpha(a));
     }
     if (cfg.showNumbers && i < 9) p.text(std::to_wstring(i + 1), label(11.f * s_, 600), RectF::xywh(r.l + 6 * s_, r.t + 4 * s_, 18 * s_, 16 * s_), tc.withA(0.6f * a));
     if (it.isGroup()) {
@@ -1313,9 +1313,9 @@ class BoardLayout final : public FreeLayout {
     } else {
       drawIcon(p, model.items[(size_t)i], t.pos, t.size, a * lerp(0.95f, 1.f, saturate(t.hot.x)), saturate(t.hot.x));
       const SceneItem& it = model.items[(size_t)i];
-      if (cfg.showRunning && it.windows > 0) {
+      if (cfg.showRunning && it.marked()) {
         float y = t.pos.y + icon_ * 0.62f;
-        if (it.active) p.rrect(RectF::xywh(t.pos.x - 8 * s_, y, 16 * s_, 3 * s_), 1.5f * s_, st.accent.withA(a));
+        if (it.active || it.alert) p.rrect(RectF::xywh(t.pos.x - 8 * s_, y, 16 * s_, 3 * s_), 1.5f * s_, (it.alert ? kAlertMark : st.accent).withA(a));
         else p.rrect(RectF::xywh(t.pos.x - 3 * s_, y, 6 * s_, 3 * s_), 1.5f * s_, st.text.withA(0.7f * a));
       }
       if (cfg.showNumbers && i < 9) p.text(std::to_wstring(i + 1), label(10.5f * s_, 600), RectF::xywh(t.pos.x - cw_ * 0.44f, t.pos.y - icon_ * 0.66f, 18 * s_, 16 * s_), st.text.withA(0.55f * a));
@@ -1465,8 +1465,8 @@ class DrumLayout final : public FreeLayout {
       float gx = c_.x + ext_.x - 22.f * s_;
       p.line({gx - 3 * s_, t.pos.y - 5 * s_}, {gx + 2 * s_, t.pos.y}, tc.withA(0.7f * a), 1.6f * s_);
       p.line({gx - 3 * s_, t.pos.y + 5 * s_}, {gx + 2 * s_, t.pos.y}, tc.withA(0.7f * a), 1.6f * s_);
-    } else if (cfg.showRunning && it.windows > 0) {
-      p.circle({c_.x + ext_.x - 22.f * s_, t.pos.y}, (it.active ? 4.f : 2.6f) * s_, (it.active ? st.accent : tc.withA(0.6f)).alpha(a));
+    } else if (cfg.showRunning && it.marked()) {
+      p.circle({c_.x + ext_.x - 22.f * s_, t.pos.y}, (it.active || it.alert ? 4.f : 2.6f) * s_, (it.alert ? kAlertMark : it.active ? st.accent : tc.withA(0.6f)).alpha(a));
     }
     p.dc->SetTransform(base);
   }

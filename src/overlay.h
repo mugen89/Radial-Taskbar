@@ -10,7 +10,7 @@
 namespace rt {
 
 class App;
-struct DockerStates;
+struct ServiceStates;
 
 class Overlay {
  public:
@@ -27,6 +27,7 @@ class Overlay {
   void hotkeyAgain();                  // pressed while already open
   void steer(UINT vk, bool shift, bool repeat);  // key forwarded by the hold hook
   void switchProfile(int dir);
+  void switchLayer(int dir, int to = -1);  // to the next layer with something to show (or that one), where it arrives
   int profileOfTab(int tab) const;  // the profile behind a tab of the profile switch, -1 for none
   void switchTo(int index);
   void pinChanged(const Pin& p);       // a picture or name arrived for one item
@@ -40,7 +41,7 @@ class Overlay {
   void dropDevice();
 
   static constexpr UINT kShotMsg = WM_APP + 40;
-  static constexpr UINT kStatesMsg = WM_APP + 41;  // what Docker said runs: lParam DockerStates*
+  static constexpr UINT kStatesMsg = WM_APP + 41;  // what the connectors said: lParam ServiceStates*
 
   // numbers for the diagnostics line and the self test
   double lastOpenMs = 0, lastFrameMs = 0;
@@ -87,8 +88,7 @@ class Overlay {
   RectF area_;                         // drawn part of the monitor
   Spring tiltX_, tiltY_;
   Pick lastPick_;
-  std::shared_ptr<DockerStates> states_;  // what Docker said runs, last time it was asked
-  uint32_t statesAsk_ = 0;
+  std::shared_ptr<ServiceStates> states_;  // what the connectors said, last time they were asked
 
   ComPtr<IDCompositionTarget> target_;
   ComPtr<IDCompositionVisual> root_, dimVisual_, sceneVisual_, fxVisual_;

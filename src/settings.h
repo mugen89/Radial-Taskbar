@@ -47,7 +47,8 @@ class SettingsWindow : public UiWindow {
   // The numbers stay as they were; the sidebar has an order of its own.
   enum Page { kPins, kLayout, kSkins, kLook, kEffects, kShortcut, kGeneral, kNews, kHelp, kAbout, kProfiles, kConnectors, kPageCount };
   // What the list under "Add to" shows: installed apps, or what a connector offers ("..." beside Taskbar).
-  enum Source { kSrcApps, kSrcDocker, kSrcGithub, kSrcCount };
+  enum Source { kSrcApps, kSrcDocker, kSrcGithub, kSrcFolders, kSrcGames, kSrcSound, kSrcN8n, kSrcCount };  // 1 + Svc
+  static Svc svcOf(int source) { return (Svc)(source - 1); }
   static constexpr UINT kSourceMsg = WM_APP + 73;  // a connector answered: lParam is its answer
   explicit SettingsWindow(App& app);
   void show(int page);
@@ -197,7 +198,12 @@ class SettingsWindow : public UiWindow {
   void foldAllButton(RectF r);
   void dockerBody();
   void githubBody();
+  void foldersBody();
+  void gamesBody();
+  void soundBody();
+  void n8nBody();
   void saveToken();
+  void saveN8nKey();
   bool boxDone(uint32_t id, bool enter);  // a text box was left or Enter pressed in it
   std::map<std::string, bool> folded_;   // sections of the Connectors page that are closed
   std::map<std::string, float> foldH_;   // how tall their insides were last time
@@ -206,6 +212,14 @@ class SettingsWindow : public UiWindow {
   std::wstring tokenBuf_, tokenErr_, userBuf_, hostBuf_;
   bool tokenBusy_ = false;
   uint32_t tokenSerial_ = 0;
+  std::wstring n8nKeyBuf_, n8nKeyErr_, n8nUrlBuf_;
+  bool n8nKeyBusy_ = false;
+  uint32_t n8nKeySerial_ = 0;
+  // layers on the Profiles page
+  int namingLayer_ = -1;
+  std::wstring layerBuf_;
+  void layerCards();
+  void removeLayer(int index);
 
   // pictures
   // The website being added is not a pin yet. Every form gets an id of its own, so an answer to a question asked

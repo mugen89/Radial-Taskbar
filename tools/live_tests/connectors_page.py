@@ -32,7 +32,7 @@ D = os.path.join(S, "data32h")
 shutil.rmtree(D, ignore_errors=True); os.makedirs(D)
 w = os.environ["WINDIR"]
 conf = {"version": 2, "firstRun": False, "profileSkins": True, "behavior": {"trayIcon": False, "taskbarMenu": False}, "activeProfile": 0,
-        "connectors": {"docker": {"on": True, "launch": False, "host": docker.host}, "github": {"on": True}},
+        "connectors": {"v": 2, "docker": {"on": True, "launch": False, "host": docker.host}, "github": {"on": True}},
         "profiles": [{"id": "m", "name": "Main", "pins": [{"id": "x", "kind": "file", "name": "Explorer", "target": w + "\\explorer.exe"}]}]}
 json.dump(conf, open(os.path.join(D, "config.json"), "w"))
 
@@ -99,6 +99,22 @@ click(1077, 51, wait=1.0)
 L.capture(h, os.path.join(S, "conn_unfolded_live.png"))
 click(1110, 129, wait=1.0)
 check("and on again", until(lambda: cfg().get("connectors", {}).get("docker", {}).get("on") is True))
+# 5. every connector off: "..." offers the way to the Connectors page
+click(1077, 51, wait=1.0)   # fold all: the cards are 66 apart from Docker's
+click(1110, 129, wait=0.8)  # Docker off
+click(1110, 195, wait=0.8)  # GitHub off
+on = lambda n: cfg().get("connectors", {}).get(n, {}).get("on")
+check("both switched off", until(lambda: on("docker") is False and on("github") is False), "%s %s" % (on("docker"), on("github")))
+L.capture(h, os.path.join(S, "conn_page_off.png"))
+click(68, 111, wait=1.0)    # Pins
+click(*MORE, wait=0.8)
+L.capture(h, os.path.join(S, "conn_menu_none_live.png"))
+click(1000, 321, wait=1.2)  # Turn on connectors, below Installed apps
+L.capture(h, os.path.join(S, "conn_page_after.png"))
+from PIL import Image, ImageChops
+title = lambda f: Image.open(os.path.join(S, f)).convert("RGB").crop((int(240 * dpi), int(20 * dpi), int(700 * dpi), int(80 * dpi)))
+check("Turn on connectors leads to the Connectors page", ImageChops.difference(title("conn_page_off.png"), title("conn_page_after.png")).getbbox() is None)
+check("  (the Pins page looks different there)", ImageChops.difference(title("conn_page_off.png"), title("conn_menu_none_live.png")).getbbox() is not None)
 u.PostMessageW(h, 0x10, 0, 0)
 check("settings close", s.wait(8) == 0)
 docker.stop()

@@ -184,10 +184,20 @@ int runSnapshot(const Args& a) {
   prof.color = cfg.style.accent;
   prof.pins = a.has(L"--taskbar") ? importTaskbarPins() : demoPins(a.num(L"--items", 10), a.has(L"--groups"));
   demoPictures(a, prof.pins);
-  if (a.has(L"--service-pins")) {  // a running container, a stopped project and a repository, first on the wheel
-    ServiceItem box{"docker", L"n8n", L"n8n", L"", L"", L"", true, false, false}, stack{"docker", L"compose:pgstack", L"pgstack", L"", L"", L"", false, true, false},
-        repo{"github", L"octocat/Hello-World", L"Hello-World", L"", L"", L"", false, false, false};
-    prof.pins.insert(prof.pins.begin(), {servicePin(box), servicePin(stack), servicePin(repo)});
+  if (a.has(L"--service-pins")) {  // a running container, a stopped project, a repository and a workflow that failed, first
+    ServiceItem box, stack, repo, flow;
+    box.service = stack.service = "docker";
+    box.target = box.name = L"n8n";
+    stack.target = L"compose:pgstack";
+    stack.name = L"pgstack";
+    repo.service = "github";
+    repo.target = L"octocat/Hello-World";
+    repo.name = L"Hello-World";
+    flow.service = "n8n";
+    flow.target = L"a2";
+    flow.name = L"Invoice import";
+    prof.pins.insert(prof.pins.begin(), {servicePin(box), servicePin(stack), servicePin(repo), servicePin(flow)});
+    cfg.connectors.docker = cfg.connectors.github = cfg.connectors.n8n = true;  // every connector starts off
   }
   cfg.profiles.push_back(prof);
   static const wchar_t* names[] = {L"Work", L"Games", L"Home", L"Design", L"Music", L"Studio", L"Servers", L"Travel", L"Reading", L"Finance", L"Photos", L"Misc"};
@@ -198,6 +208,12 @@ int runSnapshot(const Args& a) {
     q.color = Color::hex(cols[i % 8]);
     q.pins = demoPins(4 + i, false);
     cfg.profiles.push_back(q);
+  }
+  if (a.has(L"--layers")) {  // two layers: every second profile on the other one
+    cfg.sanitize();
+    cfg.layers[0].name = L"Work";
+    std::string play = cfg.newLayer(L"Play");
+    for (size_t i = 1; i < cfg.profiles.size(); i += 2) cfg.profiles[i].layer = play;
   }
 
   int W = a.num(L"--w", 900), H = a.num(L"--h", 900);
@@ -229,9 +245,10 @@ int runSnapshot(const Args& a) {
   for (size_t i = 0; i < L->model.items.size(); i++) {
     auto& it = L->model.items[i];
     if (it.isGroup()) continue;
-    if (it.pin.kind == Pin::Kind::Service) {  // as Docker would answer: the container runs, the project does not
+    if (it.pin.kind == Pin::Kind::Service) {  // as the services would answer: the container runs, the project does not, a run failed
       if (it.pin.service == "docker" && it.pin.target == L"n8n") { it.windows = 1; it.sub = L"Running \x00B7 click to stop"; }
       else if (it.pin.service == "docker") it.sub = L"Stopped \x00B7 click to start";
+      else if (it.pin.service == "n8n") { it.windows = 1; it.alert = true; it.sub = L"Active \x00B7 last run failed"; }
       continue;
     }
     if (i == 0) { it.windows = 1; it.active = true; it.sub = L"Open"; }
@@ -429,6 +446,38 @@ int runCheckConnectors(const Args& a) {
         for (int k = 0; k < 5; k++) say("    opens " + narrow(github::urlFor(r.full, (RepoOpens)k)));
     }
     bad += !g.ok;
+  }
+  if (a.has(L"--folders")) {
+    std::wstring err;
+    auto l = folders::list({a.get(L"--folders")}, err);
+    say("folders: " + std::to_string(l.size()) + (err.empty() ? "" : ", " + narrow(err)) + ", VS Code " + (folders::codeExe().empty() ? "not found" : "found") +
+        ", Windows Terminal " + (folders::terminalExe().empty() ? "not found" : "found"));
+    for (size_t i = 0; i < l.size() && i < 12; i++) say("  " + narrow(l[i].name) + (l[i].git ? " (git)" : "") + (folders::projectPicture(l[i].path).empty() ? "" : " | logo " + narrow(folders::projectPicture(l[i].path))));
+  }
+  if (a.has(L"--games")) {
+    std::wstring err;
+    Connectors all;
+    auto l = games::list(all, err);
+    say("games: " + std::to_string(l.size()) + (err.empty() ? "" : ", " + narrow(err)));
+    for (auto& g : l) say("  " + narrow(g.name) + " | " + narrow(g.launcher) + " | " + narrow(g.key) + (g.picture.empty() ? "" : " | " + narrow(g.picture)));
+  }
+  if (a.has(L"--sound")) {  // only asks, unless told to set the output in use again (which changes nothing)
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::wstring err;
+    auto l = sound::outputs(err);
+    say("sound: " + std::to_string(l.size()) + " outputs" + (err.empty() ? "" : ", " + narrow(err)));
+    for (auto& d : l) say("  " + narrow(d.name) + (d.current ? " (in use)" : "") + " | " + narrow(d.icon));
+    if (a.has(L"--sound-same")) {  // the console output set to what it is already: Windows' switch is reached, nothing moves
+      std::wstring now = sound::defaultFor(0);
+      bool ok = !now.empty() && sound::useFor(now, 0, err) && sound::defaultFor(0) == now;
+      say(std::string("sound: set the output in use again: ") + (ok ? "accepted, unchanged" : "refused, " + narrow(err)));
+      bad += !ok;
+    }
+    CoUninitialize();
+  }
+  if (a.has(L"--n8n")) {  // with a key that cannot fit: does n8n answer, and does it ask for a key?
+    n8n::Listing l = n8n::list(a.get(L"--n8n"), "not-a-real-key-0000");
+    say("n8n: " + std::string(l.ok ? "answers without a key?!" : "no list: ") + narrow(l.err));
   }
   if (a.has(L"--secret")) {  // encrypted for this account and back
     std::string kept = protectSecret("ghp_0123456789abcdefghijABCDEFGHIJ0123"), back;
@@ -646,17 +695,23 @@ int runSettingsShot(const Args& a) {
   p.name = L"Work";
   p.id = "w";
   p.pins = demoPins(a.num(L"--items", 11), true);
-  if (a.has(L"--service-pins")) {  // a container, a Compose project and a repository
-    ServiceItem items[3];
-    items[0] = {"docker", L"n8n-n8n-1", L"n8n", L"", L"", L"", true, false, false};
-    items[1] = {"docker", L"compose:pgstack", L"pgstack", L"", L"", L"", false, true, false};
-    items[2] = {"github", L"octocat/Hello-World", L"Hello-World", L"", L"", L"", false, false, false};
+  if (a.has(L"--service-pins")) {  // a container, a Compose project, a repository, a project folder and a workflow
+    ServiceItem items[5];
+    const char* svc[] = {"docker", "docker", "github", "folders", "n8n"};
+    const wchar_t* target[] = {L"n8n-n8n-1", L"compose:pgstack", L"octocat/Hello-World", L"C:\\Windows", L"a1"};
+    const wchar_t* name[] = {L"n8n", L"pgstack", L"Hello-World", L"Windows folder", L"Daily report"};
+    for (int i = 0; i < 5; i++) {
+      items[i].service = svc[i];
+      items[i].target = target[i];
+      items[i].name = name[i];
+    }
     size_t at = std::min<size_t>(2, p.pins.size());
-    for (int i = 2; i >= 0; i--) {
+    for (int i = 4; i >= 0; i--) {
       Pin s = servicePin(items[i]);
       if (i == 2) s.action = "releases";
       p.pins.insert(p.pins.begin() + (ptrdiff_t)at, s);
     }
+    app.cfg.connectors.docker = app.cfg.connectors.github = app.cfg.connectors.folders = app.cfg.connectors.n8n = true;  // every connector starts off
   }
   if (a.has(L"--picture"))
     for (auto& x : p.pins)
@@ -682,6 +737,14 @@ int runSettingsShot(const Args& a) {
     r.pins = demoPins(3 + i, false);
     app.cfg.profiles.push_back(r);
   }
+  if (a.has(L"--layers")) {  // two layers, the second with a profile of its own as its anchor
+    app.cfg.sanitize();
+    app.cfg.layers[0].name = L"Work";
+    std::string play = app.cfg.newLayer(L"Play");
+    for (size_t i = 1; i < app.cfg.profiles.size(); i += 2) app.cfg.profiles[i].layer = play;
+    app.cfg.anchorProfile = app.cfg.anchorLayer = true;
+    if (app.cfg.profiles.size() > 3) app.cfg.layers[1].anchor = app.cfg.profiles[3].id;
+  }
   if (int l = a.num(L"--lock", -1); l >= 0 && l < (int)app.cfg.profiles.size()) app.cfg.profiles[(size_t)l].locked = true;
   if (a.has(L"--own-skin") && app.cfg.profiles.size() > 1) app.cfg.profiles[1].skin = narrow(a.get(L"--own-skin"));
   if (a.has(L"--own-layout") && app.cfg.profiles.size() > 1)
@@ -692,6 +755,7 @@ int runSettingsShot(const Args& a) {
     icons().request(IconCache::keyFor(pin));
     for (auto& c : pin.children) icons().request(IconCache::keyFor(c));
   }
+  app.cfg.sanitize();  // as after loading: one layer at least, every profile on one
   float w = a.real(L"--w", 1180), h = a.real(L"--h", 740), s = a.real(L"--dpi", 1.f);
   auto t = gfx().target((int)(w * s), (int)(h * s));
   SettingsWindow win(app);
@@ -706,14 +770,23 @@ int runSettingsShot(const Args& a) {
     app.cfg.connectors.githubToken = "dpapi:shown-only";
     app.cfg.connectors.githubLogin = L"octocat";
   }
-  if (a.has(L"--connectors-off")) app.cfg.connectors.docker = app.cfg.connectors.github = false;
-  if (a.has(L"--connectors")) {
-    win.demoSource(SettingsWindow::kSrcGithub, a.has(L"--github-failed"), false);
-    win.demoSource(SettingsWindow::kSrcDocker, a.has(L"--docker-failed"), false);
+  auto sourceNamed = [](const std::wstring& n) {
+    for (int i = 0; i < kSvcCount; i++)
+      if (n == widen(serviceInfo((Svc)i).id)) return 1 + i;
+    return (int)SettingsWindow::kSrcApps;
+  };
+  if (a.has(L"--connectors")) {  // every one on, as if the person had turned them on, each with made-up answers
+    for (int i = 0; i < kSvcCount; i++) serviceSwitch(app.cfg.connectors, (Svc)i) = true;
+    app.cfg.connectors.folderRoots = {L"D:\\Projects"};
+    app.cfg.connectors.n8nKey = "dpapi:shown-only";
+    for (int s = kSvcCount; s >= 1; s--) win.demoSource(s, (s == SettingsWindow::kSrcDocker && a.has(L"--docker-failed")) || (s == SettingsWindow::kSrcGithub && a.has(L"--github-failed")), false);
   }
+  if (a.has(L"--connectors-off"))
+    for (int i = 0; i < kSvcCount; i++) serviceSwitch(app.cfg.connectors, (Svc)i) = false;
   if (a.has(L"--source")) {
-    std::wstring s = a.get(L"--source");
-    win.demoSource(s == L"github" ? SettingsWindow::kSrcGithub : s == L"docker" ? SettingsWindow::kSrcDocker : SettingsWindow::kSrcApps, a.has(L"--source-failed"), a.has(L"--source-menu"));
+    int s = sourceNamed(a.get(L"--source"));
+    if (s != SettingsWindow::kSrcApps) serviceSwitch(app.cfg.connectors, SettingsWindow::svcOf(s)) = true;
+    win.demoSource(s, a.has(L"--source-failed"), a.has(L"--source-menu"));
   }
   if (a.has(L"--fold")) win.foldAll(true);
   if (a.has(L"--select-service")) win.selectService();

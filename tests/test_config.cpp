@@ -273,6 +273,68 @@ int main() {
                                               n.find(L"Changelog") == std::wstring::npos && n.find(L"##") == std::wstring::npos && n.find(L"**") == std::wstring::npos);
   }
 
+  // layers: what the wheel shows, where it opens, and anchors that went away
+  {
+    Config c;
+    c.sanitize();
+    check("always one layer", c.layers.size() == 1 && !c.layers[0].id.empty() && c.profiles[0].layer == c.layers[0].id);
+    auto prof = [&](const char* id, const wchar_t* name, const std::string& layer, bool locked = false) {
+      Profile p;
+      p.id = id;
+      p.name = name;
+      p.layer = layer;
+      p.locked = locked;
+      return p;
+    };
+    std::string work = c.layers[0].id, play = c.newLayer(L"Play"), empty = c.newLayer(L"Empty");
+    c.profiles = {prof("w1", L"Main", work), prof("p1", L"Games", play), prof("w2", L"Projects", work), prof("p2", L"Media", play), prof("w3", L"Old", work, true)};
+    c.activeProfile = 0;
+    c.sanitize();
+    check("Q/E and scrolling stay on the layer", c.wheelStep(0, 1) == 2 && c.wheelStep(2, 1) == 0 && c.wheelStep(0, -1) == 2 && c.wheelStep(1, 1) == 3);
+    check("locked profiles are passed by", c.wheelStep(2, 1) == 0);
+    check("the next layer with something on it", c.layerStep(0, 1) == 1 && c.layerStep(1, 1) == 0 && c.layerStep(0, -1) == 1);
+    check("a layer starts on its first profile", c.layerStart(1) == 1 && c.layerStart(2) == -1);
+    c.useProfile(3);
+    check("and later where it was left", c.layers[1].last == "p2" && c.layerStart(1) == 3 && c.activeProfile == 3);
+    check("its profiles in order", c.layerProfiles(0) == std::vector<int>{0, 2, 4});
+    // opening: where it was left, or the anchors
+    check("no anchors: opens where it was left", c.openingProfile() == 3);
+    c.anchorProfile = true;
+    check("profile anchored: the layer's first", c.openingProfile() == 1);
+    c.layers[1].anchor = "p2";
+    check("profile anchored: the chosen one", c.openingProfile() == 3);
+    c.anchorLayer = true;
+    c.startLayer.clear();
+    check("both anchored, no layer chosen: the first layer's anchor", c.openingProfile() == 0);
+    c.startLayer = play;
+    check("both anchored: always the same place", c.openingProfile() == 3);
+    c.useProfile(2);
+    check("  wherever it was left", c.openingProfile() == 3);
+    c.anchorProfile = false;
+    c.layers[1].last = "p1";
+    check("layer anchored only: that layer, where it was left", c.openingProfile() == 1);
+    // the anchored ones go away
+    c.anchorProfile = true;
+    c.profiles.erase(c.profiles.begin() + 3);  // Media, the anchor of Play
+    c.sanitize();
+    check("a deleted anchor: the layer's first profile", c.layers[1].anchor.empty() && c.openingProfile() == 1);
+    c.layers.erase(c.layers.begin() + 1);  // Play itself
+    c.sanitize();
+    check("a deleted layer: its profiles on the first, the first layer opens", c.startLayer.empty() && c.layerOf(1) == 0 && c.openingProfile() == 0);
+    check("an empty layer is skipped", c.layerStep(0, 1) == 0);
+    // saved and read back, and an older file without layers
+    c.anchorLayer = c.anchorProfile = true;
+    check("layers saved", c.save());
+    Config d;
+    check("layers read back", d.load() == Config::Load::Ok && d.layers.size() == 2 && d.layers[1].name == L"Empty" && d.anchorLayer && d.anchorProfile && d.profiles[1].layer == d.layers[0].id);
+    writeFileAtomic(Config::path(), R"({"version":2,"firstRun":false,"behavior":{"startProfile":"b"},"profiles":[{"id":"a","name":"A","pins":[]},{"id":"b","name":"B","pins":[]}]})");
+    Config old;
+    check("before layers: one layer, and the start profile becomes its anchor",
+          old.load() == Config::Load::Ok && old.layers.size() == 1 && old.anchorProfile && !old.anchorLayer && old.layers[0].anchor == "b" && old.openingProfile() == 1);
+    Json j = old.toJson();
+    check("the start profile is not written again", j.find("behavior") && !j.find("behavior")->find("startProfile"));
+  }
+
   if (bad) printf("FAILED %d\n", bad);
   else printf("all good\n");
   OleUninitialize();

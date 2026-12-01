@@ -338,9 +338,9 @@ class FlowLayout final : public Layout {
         drawTile(p, bd, c, size * 0.5f + 8.f * s_, t.hot.x, a);
         drawIcon(p, it, c, size, a, saturate(t.hot.x));
       }
-      if (cfg.showRunning && it.windows > 0 && (!own || skin->slot.marks)) {
-        float x = edge_ + dir_ * 6.f * s_, len = (it.active ? 9.f : 4.f) * s_;
-        p.rrect(RectF::xywh(x - 1.6f * s_, c.y - len, 3.2f * s_, len * 2), 1.6f * s_, (it.active ? st.accent : st.text.withA(0.6f)).alpha(a));
+      if (cfg.showRunning && it.marked() && (!own || skin->slot.marks)) {
+        float x = edge_ + dir_ * 6.f * s_, len = (it.active || it.alert ? 9.f : 4.f) * s_;
+        p.rrect(RectF::xywh(x - 1.6f * s_, c.y - len, 3.2f * s_, len * 2), 1.6f * s_, (it.alert ? kAlertMark : it.active ? st.accent : st.text.withA(0.6f)).alpha(a));
       }
       if (it.isGroup() && !own) {
         float x = c.x + dir_ * (size * 0.5f + 7.f * s_);

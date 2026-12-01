@@ -23,6 +23,18 @@ const char* const kKind[] = {"app", "file", "url", "group", "service"};
 const char* const kPic[] = {"auto", "plain", "tile", "circle"};
 const char* const kDockerClick[] = {"toggle", "open", "start", "restart"};
 const char* const kRepoOpens[] = {"repo", "releases", "issues", "pulls", "actions"};
+const char* const kFolderOpens[] = {"code", "explorer", "terminal"};
+const char* const kN8nClick[] = {"open", "run"};
+
+bool hasPinsOf(const std::vector<Profile>& profiles, const char* service) {
+  for (auto& pr : profiles)
+    for (auto& p : pr.pins) {
+      if (p.kind == Pin::Kind::Service && p.service == service) return true;
+      for (auto& c : p.children)
+        if (c.kind == Pin::Kind::Service && c.service == service) return true;
+    }
+  return false;
+}
 
 template <class E, size_t N>
 void readEnum(const Json& j, const char* key, const char* const (&names)[N], E& v) {
@@ -302,17 +314,99 @@ bool Config::onlyLayout(LayoutType t) const {
 }
 
 int Config::wheelStep(int from, int dir) const {
-  int n = (int)profiles.size();
+  int n = (int)profiles.size(), on = layerOf(from);
   for (int k = 1; k < n; k++) {
     int i = ((from + dir * k) % n + n) % n;
-    if (!profiles[(size_t)i].locked) return i;
+    if (!profiles[(size_t)i].locked && layerOf(i) == on) return i;
   }
   return from;
 }
 
 int Config::wheelIndex() const {
-  int i = clampi(activeProfile, 0, std::max(0, (int)profiles.size() - 1));
-  return profiles.empty() || !profiles[(size_t)i].locked ? i : wheelStep(i, 1);
+  int n = (int)profiles.size(), i = clampi(activeProfile, 0, std::max(0, n - 1));
+  if (profiles.empty() || !profiles[(size_t)i].locked) return i;
+  if (int s = wheelStep(i, 1); s != i) return s;  // another one on its layer
+  for (int k = 0; k < n; k++)                    // or on another layer
+    if (!profiles[(size_t)k].locked) return k;
+  return i;
+}
+
+// ---------------------------------------------------------------- layers
+int Config::layerIndex(const std::string& id) const {
+  for (size_t i = 0; i < layers.size(); i++)
+    if (layers[i].id == id) return (int)i;
+  return -1;
+}
+
+int Config::layerOf(int profile) const {
+  if (profile < 0 || profile >= (int)profiles.size()) return 0;
+  int l = layerIndex(profiles[(size_t)profile].layer);
+  return l < 0 ? 0 : l;
+}
+
+std::vector<int> Config::layerProfiles(int layer) const {
+  std::vector<int> out;
+  for (int i = 0; i < (int)profiles.size(); i++)
+    if (layerOf(i) == layer) out.push_back(i);
+  return out;
+}
+
+int Config::layerStart(int layer) const {
+  if (layer < 0 || layer >= (int)layers.size()) return -1;
+  int first = -1;
+  for (int i : layerProfiles(layer))
+    if (!profiles[(size_t)i].locked) {
+      first = i;
+      break;
+    }
+  if (first < 0) return -1;  // nothing on it the wheel may show
+  auto usable = [&](const std::string& id) {
+    for (int i = 0; i < (int)profiles.size() && !id.empty(); i++)
+      if (profiles[(size_t)i].id == id) return !profiles[(size_t)i].locked && layerOf(i) == layer ? i : -1;
+    return -1;
+  };
+  int want = usable(anchorProfile ? layers[(size_t)layer].anchor : layers[(size_t)layer].last);
+  return want >= 0 ? want : first;  // a deleted or locked anchor: the first profile on the layer
+}
+
+int Config::layerStep(int from, int dir) const {
+  int n = (int)layers.size();
+  for (int k = 1; k < n; k++) {
+    int l = ((from + dir * k) % n + n) % n;
+    if (layerStart(l) >= 0) return l;
+  }
+  return from;
+}
+
+int Config::openingProfile() const {
+  int now = wheelIndex(), on = layerOf(now), l = on;
+  if (anchorLayer) {
+    int want = std::max(0, layerIndex(startLayer));  // a deleted one: the first layer
+    if (layerStart(want) < 0) want = layerStep(want, 1);
+    if (layerStart(want) >= 0) l = want;
+  }
+  if (anchorProfile || l != on)
+    if (int s = layerStart(l); s >= 0) return s;
+  return now;
+}
+
+void Config::useProfile(int index) {
+  if (index < 0 || index >= (int)profiles.size()) return;
+  activeProfile = index;
+  int l = layerOf(index);
+  if (l < (int)layers.size()) layers[(size_t)l].last = profiles[(size_t)index].id;
+}
+
+std::string Config::newLayer(const std::wstring& name) {
+  Layer l;
+  l.id = newId();
+  l.name = name;
+  layers.push_back(l);
+  return l.id;
+}
+
+bool Connectors::on(const std::string& s) const {
+  return s == "docker" ? docker : s == "github" ? github : s == "folders" ? folders : s == "games" ? games : s == "sound" ? sound : s == "n8n" ? n8n : false;
 }
 
 int Config::unlockedCount() const {
@@ -419,7 +513,9 @@ Json Config::toJson(bool secrets) const {
   b.set("siteLogos", siteLogos);
   b.set("skinCursor", skinCursor);
   b.set("reverseScroll", reverseScroll);
-  if (!startProfile.empty()) b.set("startProfile", startProfile);
+  b.set("anchorLayer", anchorLayer);
+  if (!startLayer.empty()) b.set("startLayer", startLayer);
+  b.set("anchorProfile", anchorProfile);
   b.set("backFx", backFx);
   b.set("backFxKind", backFxKind);
   if (!helpLang.empty()) b.set("helpLang", helpLang);
@@ -440,7 +536,42 @@ Json Config::toJson(bool secrets) const {
   if (secrets && !c.githubToken.empty()) gh.set("token", c.githubToken);
   if (secrets && !c.githubLogin.empty()) gh.set("login", narrow(c.githubLogin));
   cn.set("github", std::move(gh));
+  Json fo = Json::object(), roots = Json::array();
+  fo.set("on", c.folders);
+  for (auto& r : c.folderRoots) roots.push(narrow(r));
+  fo.set("roots", std::move(roots));
+  fo.set("opens", enumJson(kFolderOpens, c.folderOpens));
+  cn.set("folders", std::move(fo));
+  Json ga = Json::object();
+  ga.set("on", c.games);
+  ga.set("steam", c.steam);
+  ga.set("epic", c.epic);
+  ga.set("gog", c.gog);
+  cn.set("games", std::move(ga));
+  Json so = Json::object();
+  so.set("on", c.sound);
+  so.set("marks", c.soundMarks);
+  cn.set("sound", std::move(so));
+  Json n8 = Json::object();
+  n8.set("on", c.n8n);
+  n8.set("url", narrow(c.n8nUrl));
+  if (secrets && !c.n8nKey.empty()) n8.set("key", c.n8nKey);
+  n8.set("click", enumJson(kN8nClick, c.n8nClick));
+  n8.set("marks", c.n8nMarks);
+  cn.set("n8n", std::move(n8));
+  cn.set("v", 2);  // 2: every connector is off until turned on
   j.set("connectors", std::move(cn));
+
+  Json ls = Json::array();
+  for (auto& l : layers) {
+    Json o = Json::object();
+    o.set("id", l.id);
+    o.set("name", narrow(l.name));
+    if (!l.anchor.empty()) o.set("anchor", l.anchor);
+    if (!l.last.empty()) o.set("last", l.last);
+    ls.push(std::move(o));
+  }
+  j.set("layers", std::move(ls));
 
   j.set("activeProfile", activeProfile);
   Json ps = Json::array();
@@ -452,6 +583,7 @@ Json Config::toJson(bool secrets) const {
     if (!p.skin.empty()) o.set("skin", p.skin);
     if (p.layout >= 0 && p.layout < kLayoutCount) o.set("layout", layoutId((LayoutType)p.layout));
     if (p.locked) o.set("locked", true);
+    if (!p.layer.empty()) o.set("layer", p.layer);
     Json a = Json::array();
     for (auto& pin : p.pins) a.push(pinToJson(pin));
     o.set("pins", std::move(a));
@@ -532,6 +664,7 @@ void Config::fromJson(const Json& j) {
       customLooks.push_back(std::move(k));
     }
   }
+  std::string oldStart;
   if (auto b = j.find("behavior")) {
     readB(*b, "warpCursor", warpCursor);
     readB(*b, "restoreCursor", restoreCursor);
@@ -548,13 +681,18 @@ void Config::fromJson(const Json& j) {
     readB(*b, "siteLogos", siteLogos);
     readB(*b, "skinCursor", skinCursor);
     readB(*b, "reverseScroll", reverseScroll);
-    startProfile = b->str("startProfile").substr(0, 40);
+    oldStart = b->str("startProfile").substr(0, 40);  // before layers: the one profile the wheel opened on
+    readB(*b, "anchorLayer", anchorLayer);
+    startLayer = b->str("startLayer").substr(0, 40);
+    readB(*b, "anchorProfile", anchorProfile);
     readB(*b, "backFx", backFx);
     backFxKind = b->str("backFxKind", backFxKind).substr(0, 20);
     helpLang = b->str("helpLang").substr(0, 4);
   }
+  bool connectorsOld = false;  // written by 1.3.0, which had Docker and GitHub on from the start
   if (auto cn = j.find("connectors"); cn && cn->isObj()) {
     Connectors& c = connectors;
+    connectorsOld = cn->num("v", 1) < 2;
     if (auto dk = cn->find("docker"); dk && dk->isObj()) {
       readB(*dk, "on", c.docker);
       readEnum(*dk, "click", kDockerClick, c.dockerClick);
@@ -572,6 +710,45 @@ void Config::fromJson(const Json& j) {
         c.githubLogin = widen(gh->str("login"));
       }
     }
+    if (auto fo = cn->find("folders"); fo && fo->isObj()) {
+      readB(*fo, "on", c.folders);
+      c.folderRoots.clear();
+      if (auto rs = fo->find("roots"); rs && rs->isArr())
+        for (auto& r : rs->a)
+          if (r.t == Json::T::Str && !r.s.empty() && c.folderRoots.size() < 20) c.folderRoots.push_back(widen(r.s));
+      readEnum(*fo, "opens", kFolderOpens, c.folderOpens);
+    }
+    if (auto ga = cn->find("games"); ga && ga->isObj()) {
+      readB(*ga, "on", c.games);
+      readB(*ga, "steam", c.steam);
+      readB(*ga, "epic", c.epic);
+      readB(*ga, "gog", c.gog);
+    }
+    if (auto so = cn->find("sound"); so && so->isObj()) {
+      readB(*so, "on", c.sound);
+      readB(*so, "marks", c.soundMarks);
+    }
+    if (auto n8 = cn->find("n8n"); n8 && n8->isObj()) {
+      readB(*n8, "on", c.n8n);
+      c.n8nUrl = trim(widen(n8->str("url", narrow(c.n8nUrl))));
+      if (n8->find("key")) c.n8nKey = n8->str("key");  // a backup has none: what this PC has stays
+      readEnum(*n8, "click", kN8nClick, c.n8nClick);
+      readB(*n8, "marks", c.n8nMarks);
+    }
+  }
+  bool hadLayers = false;
+  if (auto ls = j.find("layers"); ls && ls->isArr()) {
+    layers.clear();
+    hadLayers = true;
+    for (auto& e : ls->a) {
+      if (!e.isObj()) continue;
+      Layer l;
+      l.id = e.str("id").substr(0, 40);
+      readW(e, "name", l.name);
+      l.anchor = e.str("anchor").substr(0, 40);
+      l.last = e.str("last").substr(0, 40);
+      layers.push_back(std::move(l));
+    }
   }
   activeProfile = (int)j.num("activeProfile", 0);
   profiles.clear();
@@ -588,6 +765,7 @@ void Config::fromJson(const Json& j) {
       for (int t = 0; t < kLayoutCount; t++)
         if (lay == kLayout[t]) pr.layout = t;  // anything else: the main arrangement
       readB(e, "locked", pr.locked);
+      pr.layer = e.str("layer").substr(0, 40);
       if (auto a = e.find("pins"); a && a->isArr())
         for (auto& q : a->a)
           if (q.isObj()) pr.pins.push_back(pinFromJson(q));
@@ -603,7 +781,20 @@ void Config::fromJson(const Json& j) {
       for (auto& p : profiles) p.skin.clear();
     }
   }
+  if (connectorsOld) {
+    // 1.3.0 had Docker and GitHub on from the start. Now every connector waits to be turned on: one stays on only when
+    // it was clearly in use.
+    Connectors& c = connectors;
+    c.docker = hasPinsOf(profiles, "docker") || !c.dockerHost.empty();
+    c.github = hasPinsOf(profiles, "github") || !c.githubToken.empty() || !c.githubUser.empty();
+  }
   sanitize();
+  if (!hadLayers && !oldStart.empty()) {
+    // Before layers, the wheel could always open on one profile: now that profile anchors the one layer there is.
+    anchorProfile = true;
+    layers[0].anchor = oldStart;
+    sanitize();
+  }
 }
 
 void Config::sanitize() {
@@ -638,6 +829,29 @@ void Config::sanitize() {
   if (c.githubUser.size() > 39) c.githubUser.clear();
   if (c.githubToken.size() > 16384) c.githubToken.clear();
   if (c.githubLogin.size() > 39) c.githubLogin.clear();
+  if (c.n8nKey.size() > 16384) c.n8nKey.clear();
+  if (c.n8nUrl.empty() || c.n8nUrl.size() > 300) c.n8nUrl = L"http://localhost:5678";
+  for (auto& r : c.folderRoots) r = trim(r);
+  c.folderRoots.erase(std::remove_if(c.folderRoots.begin(), c.folderRoots.end(), [](const std::wstring& r) { return r.empty() || r.size() > 400; }), c.folderRoots.end());
+
+  // Layers: always one, every id known once, every profile on one of them, anchors only where they can be.
+  if (layers.size() > 30) layers.resize(30);
+  if (layers.empty()) newLayer(L"Layer 1");
+  for (size_t i = 0; i < layers.size(); i++) {
+    Layer& l = layers[i];
+    if (l.id.empty() || layerIndex(l.id) != (int)i) l.id = newId();  // missing, or a copy of an earlier one
+    l.name = trim(l.name).substr(0, 40);
+    if (l.name.empty()) l.name = L"Layer " + std::to_wstring(i + 1);
+  }
+  for (auto& p : profiles)
+    if (layerIndex(p.layer) < 0) p.layer = layers[0].id;
+  if (!startLayer.empty() && layerIndex(startLayer) < 0) startLayer.clear();
+  for (size_t i = 0; i < layers.size(); i++)
+    for (std::string* id : {&layers[i].anchor, &layers[i].last}) {
+      bool there = false;
+      for (auto& p : profiles) there |= p.id == *id && p.layer == layers[i].id;
+      if (!there) id->clear();  // deleted, or moved to another layer: the first profile on it is used
+    }
 }
 
 Config::Load Config::load(int tries) {

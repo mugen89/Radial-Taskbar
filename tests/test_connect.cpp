@@ -282,6 +282,7 @@ int main() {
     grp.name = L"Dev";
     grp.children.push_back(repo);
     c.profile().pins = {box, grp};
+    c.connectors.docker = c.connectors.github = true;  // every connector starts off
     c.connectors.dockerClick = DockerClick::Restart;
     c.connectors.repoOpens = RepoOpens::Actions;
     c.connectors.dockerHost = L"tcp://localhost:2375";
@@ -317,6 +318,153 @@ int main() {
     std::string text = pinText(pins[0]);
     Pin back;
     check("pin text round trip", pinParse(text, back) && back.kind == Pin::Kind::Service && back.service == "docker" && back.action == "open");
+  }
+
+  // ---- 1.3.0 had Docker and GitHub on from the start: only what was in use stays on
+  {
+    std::wstring d = dataDir();
+    auto load = [&](const std::string& connectors, const std::string& pins) {
+      writeFileAtomic(Config::path(), "{\"version\":2,\"firstRun\":false,\"connectors\":" + connectors + ",\"profiles\":[{\"id\":\"m\",\"name\":\"Main\",\"pins\":[" + pins + "]}]}");
+      Config c;
+      c.load();
+      return c;
+    };
+    std::string dockerPin = "{\"id\":\"d\",\"kind\":\"service\",\"service\":\"docker\",\"name\":\"web\",\"target\":\"web\"}";
+    Config a = load("{\"docker\":{\"on\":true},\"github\":{\"on\":true}}", "");
+    check("1.3.0's defaults: both off now", !a.connectors.docker && !a.connectors.github);
+    Config b = load("{\"docker\":{\"on\":true},\"github\":{\"on\":true,\"user\":\"octocat\"}}", dockerPin);
+    check("1.3.0 in use: both stay on", b.connectors.docker && b.connectors.github);
+    Config c = load("{\"v\":2,\"docker\":{\"on\":true},\"github\":{\"on\":false}}", "");
+    check("1.4.0's own choice stays", c.connectors.docker && !c.connectors.github);
+    (void)d;
+  }
+
+  // ---- n8n
+  {
+    std::string json = R"({"data":[
+      {"id":"a1","name":"Daily report","active":true,"tags":[{"name":"reports"}],
+       "nodes":[{"type":"n8n-nodes-base.webhook","parameters":{"path":"/daily","httpMethod":"POST"}}]},
+      {"id":7,"name":"  ","active":false,"nodes":[{"type":"n8n-nodes-base.formTrigger","parameters":{},"webhookId":"f-1"}]},
+      {"id":"b2","name":"Off hook","active":true,"nodes":[{"type":"n8n-nodes-base.webhook","disabled":true,"parameters":{"path":"x"}}]},
+      {"id":"c3","name":"Param hook","active":true,"nodes":[{"type":"n8n-nodes-base.webhook","parameters":{"path":"user/:id"}}]},
+      {"id":"../evil","name":"Bad id","active":true}],
+      "nextCursor":"abc=="})";
+    std::vector<n8n::Workflow> ws;
+    std::string next;
+    check("n8n: workflows parse", n8n::parseWorkflows(json, ws, next) && ws.size() == 4 && next == "abc==");
+    if (ws.size() == 4) {
+      check("n8n: a webhook and its method", ws[0].trigger == L"webhook" && ws[0].path == L"daily" && ws[0].method == L"POST" && ws[0].tags.size() == 1);
+      check("n8n: a form, numbers as ids, a name for none", ws[1].trigger == L"form" && ws[1].path == L"f-1" && ws[1].id == "7" && ws[1].name == L"Workflow 7");
+      check("n8n: a switched-off node and :parameters start nothing", ws[2].trigger.empty() && ws[3].trigger.empty());
+      check("n8n: addresses", n8n::startUrl(L"http://localhost:5678/", ws[0]) == L"http://localhost:5678/webhook/daily" &&
+                                  n8n::startUrl(L"http://localhost:5678", ws[1]) == L"http://localhost:5678/form/f-1" && n8n::startUrl(L"http://x", ws[2]).empty() &&
+                                  n8n::editorUrl(L"http://localhost:5678/", "a1") == L"http://localhost:5678/workflow/a1" &&
+                                  n8n::runsUrl(L"https://n8n.example.org", "a1") == L"https://n8n.example.org/workflow/a1/executions");
+    }
+    check("n8n: last runs", n8n::parseLastRun(R"({"data":[{"status":"error"}]})") == L"error" && n8n::parseLastRun(R"({"data":[{"finished":true}]})") == L"success" &&
+                                n8n::parseLastRun(R"({"data":[{"finished":false,"stoppedAt":"2026"}]})") == L"error" && n8n::parseLastRun(R"({"data":[]})").empty());
+    check("n8n: what may be asked", n8n::validBase(L"http://localhost:5678") && n8n::validBase(L"https://n8n.example.org/") && !n8n::validBase(L"localhost:5678") &&
+                                        !n8n::validBase(L"file://c:/x") && n8n::validId("aZ09_-") && !n8n::validId("a/b") && !n8n::validId("") &&
+                                        n8n::validKey("eyJhbGciOiJIUzI1NiJ9.abc") && !n8n::validKey("short") && !n8n::validKey("has a space in it"));
+    ServiceStates s;
+    s.n8n = true;
+    s.flows.ok = true;
+    s.flows.list = ws;
+    s.lastRuns["a1"] = L"error";
+    Pin p;
+    p.kind = Pin::Kind::Service;
+    p.service = "n8n";
+    p.target = L"a1";
+    Connectors k;
+    k.n8n = true;
+    PinState st = serviceState(p, s, k);
+    check("n8n: a failed last run turns the mark red", st.known && st.on && st.alert && st.sub == L"Active \x00B7 last run failed");
+    s.lastRuns["a1"] = L"success";
+    check("n8n: a good one does not", !serviceState(p, s, k).alert);
+    p.target = L"gone";
+    check("n8n: a deleted workflow says so", serviceState(p, s, k).sub == L"Not found in n8n");
+  }
+
+  // ---- games, from what launchers keep on disk
+  {
+    std::string vdf = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n\t\t\"apps\" { \"10\" \"1\" }\n\t}\n"
+                      "\t\"1\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\SteamLibrary\"\n\t}\n}\n";
+    auto libs = games::steamLibraries(vdf);
+    check("steam: libraries", libs.size() == 2 && libs[0] == L"C:\\Program Files (x86)\\Steam" && libs[1] == L"D:\\SteamLibrary");
+    check("steam: the old way of listing them", games::steamLibraries("\"LibraryFolders\" { \"TimeNextStatsReport\" \"1\" \"1\" \"E:\\\\Games\" }") == std::vector<std::wstring>{L"E:\\Games"});
+    games::Game g;
+    check("steam: an installed game", games::steamGame("\"AppState\"\n{\n\"appid\" \"620\"\n\"name\" \"Portal 2\"\n\"StateFlags\" \"4\"\n}", g) && g.key == L"steam:620" && g.name == L"Portal 2");
+    check("steam: half downloaded, or a tool, is no game", !games::steamGame("\"AppState\" { \"appid\" \"1\" \"name\" \"X\" \"StateFlags\" \"1026\" }", g) &&
+                                                               !games::steamGame("\"AppState\" { \"appid\" \"228980\" \"name\" \"Steamworks Common Redistributables\" \"StateFlags\" \"4\" }", g));
+    check("steam: broken files", !games::steamGame("\"AppState\" { \"appid\" ", g) && !games::steamGame("", g));
+    check("epic: a game", games::epicGame(R"({"DisplayName":"Tidal Racers","AppName":"Tidal","CatalogNamespace":"ns1","CatalogItemId":"item2","AppCategories":["public","games"]})", g) &&
+                              g.key == L"epic:ns1:item2:Tidal" && g.launcher == L"Epic Games");
+    check("epic: engines and half installs are not", !games::epicGame(R"({"DisplayName":"Engine","AppName":"UE","CatalogNamespace":"a","CatalogItemId":"b","AppCategories":["engines"]})", g) &&
+                                                         !games::epicGame(R"({"DisplayName":"X","AppName":"x","CatalogNamespace":"a","CatalogItemId":"b","bIsIncompleteInstall":true})", g) &&
+                                                         !games::epicGame(R"({"DisplayName":"X","AppName":"x/../y","CatalogNamespace":"a","CatalogItemId":"b"})", g));
+    // a whole Steam on disk, with a cover where newer Steams keep it
+    std::wstring steam = joinPath(dataDir(), L"FakeSteam");
+    SHCreateDirectoryExW(nullptr, joinPath(steam, L"steamapps").c_str(), nullptr);
+    SHCreateDirectoryExW(nullptr, joinPath(steam, L"appcache\\librarycache\\620\\abc123").c_str(), nullptr);
+    writeFileAtomic(joinPath(steam, L"steamapps\\libraryfolders.vdf"), "\"libraryfolders\" { }");
+    writeFileAtomic(joinPath(steam, L"steamapps\\appmanifest_620.acf"), "\"AppState\" { \"appid\" \"620\" \"name\" \"Portal 2\" \"StateFlags\" \"4\" }");
+    writeFileAtomic(joinPath(steam, L"steamapps\\appmanifest_70.acf"), "\"AppState\" { \"appid\" \"70\" \"name\" \"Half-Life\" \"StateFlags\" \"6\" }");
+    writeFileAtomic(joinPath(steam, L"appcache\\librarycache\\620\\abc123\\library_600x900.jpg"), "jpg");
+    auto found = games::steamGames(steam);
+    std::sort(found.begin(), found.end(), [](const games::Game& x, const games::Game& y) { return x.name < y.name; });
+    check("steam: games from disk", found.size() == 2 && found[0].name == L"Half-Life" && found[1].key == L"steam:620");
+    check("steam: the cover the library shows", found.size() == 2 && found[1].picture.find(L"abc123\\library_600x900.jpg") != std::wstring::npos && found[0].picture.empty());
+    std::wstring epic = joinPath(dataDir(), L"FakeEpic");
+    SHCreateDirectoryExW(nullptr, epic.c_str(), nullptr);
+    writeFileAtomic(joinPath(epic, L"A.item"), R"({"DisplayName":"Tidal Racers","AppName":"Tidal","CatalogNamespace":"ns1","CatalogItemId":"item2","AppCategories":["games"]})");
+    writeFileAtomic(joinPath(epic, L"B.item"), "not json");
+    check("epic: games from disk", games::epicGames(epic).size() == 1);
+    auto refused = [](const wchar_t* key) {  // only keys that cannot be launched: nothing starts
+      std::wstring e;
+      return !games::launch(key, e);
+    };
+    check("games: launching checks what it is given", refused(L"steam:12x") && refused(L"epic:a:b") && refused(L"gog:../1") && refused(L"other:1"));
+  }
+
+  // ---- project folders
+  {
+    std::wstring root = joinPath(dataDir(), L"Projects");
+    for (const wchar_t* f : {L"alpha\\.git", L"beta", L"beta\\res", L".hidden-tool", L"node_modules", L"gamma"}) SHCreateDirectoryExW(nullptr, joinPath(root, f).c_str(), nullptr);
+    writeFileAtomic(joinPath(root, L"beta\\res\\app.ico"), "ico");
+    writeFileAtomic(joinPath(root, L"loose.txt"), "a file, no folder");
+    std::wstring err;
+    auto l = folders::list({root, joinPath(dataDir(), L"Nowhere")}, err);
+    check("folders: the folders inside, by name", l.size() == 3 && l[0].name == L"alpha" && l[1].name == L"beta" && l[2].name == L"gamma" && err.empty());
+    check("folders: Git is noticed", l.size() == 3 && l[0].git && !l[1].git);
+    check("folders: a project's own icon", folders::projectPicture(joinPath(root, L"beta")) == joinPath(root, L"beta\\res\\app.ico") && folders::projectPicture(joinPath(root, L"gamma")).empty());
+    folders::list({}, err);
+    check("folders: none chosen says so", !err.empty());
+    err.clear();
+    folders::list({joinPath(dataDir(), L"Nowhere")}, err);
+    check("folders: gone says so", !err.empty());
+    auto items = folderItems(l);
+    check("folders: items", items.size() == 3 && items[0].target == joinPath(root, L"alpha") && items[0].sub == L"Projects \x00B7 Git");
+    std::wstring e2;
+    check("folders: opening one that is gone", !folders::open(joinPath(root, L"gone"), FolderOpens::Explorer, e2) && !e2.empty());
+  }
+
+  // ---- sound outputs: only asked, never changed (switching would change what the person hears)
+  {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::wstring err;
+    auto outs = sound::outputs(err);
+    int current = 0;
+    for (auto& o : outs) current += o.current;
+    printf("     (%zu sound outputs here)\n", outs.size());
+    check("sound: listed, one of them in use", outs.empty() ? !err.empty() : current == 1);
+    std::vector<sound::Device> three = {{L"a", L"A", L"", false}, {L"b", L"B", L"", true}, {L"c", L"C", L"", false}};
+    check("sound: the next one", sound::after(three) == L"c");
+    three[2].current = true;
+    three[1].current = false;
+    check("sound: round again", sound::after(three) == L"a");
+    auto items = soundItems(three);
+    check("sound: Next output first", items.size() == 4 && items[0].target == L"next" && items[3].running);
+    CoUninitialize();
   }
 
   // ---- against the stand-in engine
@@ -355,6 +503,8 @@ int main() {
     HWND w = CreateWindowW(L"rt_test_notes", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
     serviceReplyTo(w, WM_APP + 5);
     Connectors k;
+    check("connectors start off", !k.docker && !k.github && !k.folders && !k.games && !k.sound && !k.n8n);
+    k.docker = true;
     k.dockerHost = host;
     k.dockerLaunch = false;  // never start the real Docker Desktop from a test
     Pin p;
@@ -393,14 +543,26 @@ int main() {
     launchService(p, gone);
     check("no Docker: said plainly", waitNote(6, 8000) && g_notes.back().error && g_notes.back().text == L"Docker is not running.");
     // states for the wheel
-    askDockerStates(host, w, WM_APP + 6, 7);
-    DockerStates* got = nullptr;
+    Pin onWheel;
+    onWheel.kind = Pin::Kind::Service;
+    onWheel.service = "docker";
+    onWheel.target = L"stack-web-1";
+    check("only asked with its pins on the wheel", !wantsStates(k, {}) && wantsStates(k, {onWheel}));
+    askStates(k, {onWheel}, w, WM_APP + 6);
+    ServiceStates* got = nullptr;
     for (DWORD t = GetTickCount(); !got && GetTickCount() - t < 5000;) {
       MSG msg;
-      if (PeekMessageW(&msg, w, WM_APP + 6, WM_APP + 6, PM_REMOVE)) got = (DockerStates*)msg.lParam;
+      if (PeekMessageW(&msg, w, WM_APP + 6, WM_APP + 6, PM_REMOVE)) got = (ServiceStates*)msg.lParam;
       else Sleep(10);
     }
-    check("what runs, for the wheel", got && got->serial == 7 && got->l.ok && got->l.list.size() == 4);
+    check("what runs, for the wheel", got && got->docker && !got->sound && !got->n8n && got->containers.ok && got->containers.list.size() == 4);
+    if (got) {
+      k.dockerClick = DockerClick::Toggle;
+      PinState st = serviceState(onWheel, *got, k);
+      check("  as the wheel shows it", st.known && st.on && !st.alert && st.sub == L"Running \x00B7 click to stop");
+      k.dockerClick = DockerClick::StartOpen;
+      check("  what a click would do", serviceState(onWheel, *got, k).sub == L"Running \x00B7 click to open");
+    }
     delete got;
     serviceReplyTo(nullptr, 0);
     DestroyWindow(w);

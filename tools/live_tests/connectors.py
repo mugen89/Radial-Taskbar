@@ -34,7 +34,7 @@ shutil.rmtree(D, ignore_errors=True); os.makedirs(D)
 w = os.environ["WINDIR"]
 conf = {"version": 2, "firstRun": False, "profileSkins": True, "hotkey": {"mods": 14, "vk": 123},
         "behavior": {"trayIcon": False, "taskbarMenu": False, "warpCursor": False},
-        "connectors": {"docker": {"on": True, "click": "toggle", "launch": False, "marks": True, "tell": True, "host": docker.host},
+        "connectors": {"v": 2, "docker": {"on": True, "click": "toggle", "launch": False, "marks": True, "tell": True, "host": docker.host},
                        "github": {"on": True, "opens": "releases"}},
         "activeProfile": 0,
         "profiles": [{"id": "m", "name": "Main", "pins": [

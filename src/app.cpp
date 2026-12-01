@@ -465,7 +465,7 @@ static bool eachPinList(Config& c, const std::function<bool(std::vector<Pin>&)>&
 }
 
 void App::setProfile(int index) {
-  cfg.activeProfile = clampi(index, 0, (int)cfg.profiles.size() - 1);
+  cfg.useProfile(clampi(index, 0, (int)cfg.profiles.size() - 1));  // also its layer's last one
   persist(L"profile", std::to_wstring(cfg.activeProfile));
 }
 void App::setSkin(const std::string& id) {
@@ -492,7 +492,7 @@ bool App::applyRemote(const std::wstring& cmd, const std::wstring& arg) {
     return true;
   }
   if (cmd == L"profile") {
-    cfg.activeProfile = clampi((int)wcstol(arg.c_str(), nullptr, 10), 0, (int)cfg.profiles.size() - 1);
+    cfg.useProfile(clampi((int)wcstol(arg.c_str(), nullptr, 10), 0, (int)cfg.profiles.size() - 1));
   } else if (cmd == L"skin") {
     cfg.chooseSkin(id);
   } else if (cmd == L"unpin") {
@@ -836,10 +836,21 @@ void App::trayMenu() {
   if (hotkeys.ok()) open += L"\t" + hotkeyText(cfg.hotkey);
   AppendMenuW(m, MF_STRING, kMenuOpen, open.c_str());
   SetMenuDefaultItem(m, kMenuOpen, FALSE);
-  if (cfg.unlockedCount() > 1) {
+  if (cfg.unlockedCount() > 1) {  // with layers, each one's profiles under its name
     HMENU sub = CreatePopupMenu();
-    for (size_t i = 0; i < cfg.profiles.size(); i++)
-      if (!cfg.profiles[i].locked) AppendMenuW(sub, MF_STRING | ((int)i == cfg.activeProfile ? MF_CHECKED : 0), kMenuProfile0 + i, cfg.profiles[i].name.c_str());
+    bool layered = cfg.layers.size() > 1;
+    for (int l = 0; l < (int)cfg.layers.size(); l++) {
+      bool head = false;
+      for (int i : cfg.layerProfiles(l)) {
+        if (cfg.profiles[(size_t)i].locked || i >= 800) continue;
+        if (layered && !head) {
+          if (GetMenuItemCount(sub) > 0) AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+          AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, cfg.layers[(size_t)l].name.c_str());
+          head = true;
+        }
+        AppendMenuW(sub, MF_STRING | (i == cfg.activeProfile ? MF_CHECKED : 0), kMenuProfile0 + (UINT)i, cfg.profiles[(size_t)i].name.c_str());
+      }
+    }
     AppendMenuW(m, MF_POPUP, (UINT_PTR)sub, L"Profile");
   }
   std::vector<std::string> skinIds{std::string()};
@@ -922,7 +933,7 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
       std::unique_ptr<ServiceNote> n((ServiceNote*)l);
       if (role == Role::Settings) {
         if (settings_) settings_->say(n->title + L": " + n->text);
-      } else if (n->error || cfg.connectors.dockerTell) {
+      } else if (n->error || n->service != "docker" || cfg.connectors.dockerTell) {  // Docker's notes can be switched off
         notify(n->title, n->text);
       }
       return 0;

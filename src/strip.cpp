@@ -412,11 +412,11 @@ class StripLayout final : public Layout {
       }
       if (cfg.labels == Labels::Always && (int)i != hot_)
         p.text(it.label, label(10.f * s_, 500, Align::Center, VAlign::Top), RectF::xywh(t.pos.x - sp_ * 0.5f, t.pos.y + size * 0.5f + 2.f * s_, sp_, 14.f * s_), st.text.withA(0.8f * al));
-      if (cfg.showRunning && it.windows > 0 && (!own || skin->slot.marks)) {
+      if (cfg.showRunning && it.marked() && (!own || skin->slot.marks)) {
         V2 q = t.pos - up_ * (size * 0.5f + 5.5f * s_);
-        float len = (it.active ? 7.f : 2.f) * s_;
+        float len = (it.active || it.alert ? 7.f : 2.f) * s_;
         RectF ir = vertical_ ? RectF::xywh(q.x - 1.6f * s_, q.y - len, 3.2f * s_, len * 2) : RectF::xywh(q.x - len, q.y - 1.6f * s_, len * 2, 3.2f * s_);
-        p.rrect(ir, 1.6f * s_, (it.active ? st.accent : st.text.withA(0.7f)).alpha(al));
+        p.rrect(ir, 1.6f * s_, (it.alert ? kAlertMark : it.active ? st.accent : st.text.withA(0.7f)).alpha(al));
       }
       if (cfg.showNumbers && i < 9 && !own)
         p.text(std::to_wstring(i + 1), label(10.f * s_, 600), RectF::xywh(t.pos.x - size * 0.5f - 6.f * s_, t.pos.y - size * 0.5f - 6.f * s_, 14.f * s_, 14.f * s_), st.text.withA(0.6f * al));

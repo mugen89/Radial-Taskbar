@@ -88,28 +88,42 @@ struct Pin {
   PicShape iconShape = PicShape::Auto;
   bool admin = false;
   bool folder = false;   // remembered when pinned, so opening never has to touch the disk
-  std::string service;   // Service: "docker" or "github"
+  std::string service;   // Service: "docker", "github", "folders", "games", "sound" or "n8n"
   std::string action;    // Service: what a click does; empty: as set on the Connectors page
   std::vector<Pin> children;
 };
 
-// Services whose things can be pinned (Settings > Connectors). One that is switched off asks nothing of anybody, and
-// its pins stay in the list but leave the wheel until it is on again.
+// Services whose things can be pinned (Settings > Connectors). Every one is off until the person turns it on. One that
+// is off asks nothing of anybody, and its pins stay in the list but leave the wheel until it is on again.
 enum class DockerClick { Toggle, StartOpen, Start, Restart };
 enum class RepoOpens { Repo, Releases, Issues, Pulls, Actions };
+enum class FolderOpens { Code, Explorer, Terminal };
+enum class N8nClick { Open, Run };
 struct Connectors {
-  bool docker = true;
+  bool docker = false;
   DockerClick dockerClick = DockerClick::Toggle;
   bool dockerLaunch = true;     // a click starts Docker Desktop first when it is not running
   bool dockerMarks = true;      // the wheel marks running containers like running apps
   bool dockerTell = true;       // a note from the tray icon once a container has started or stopped
   std::wstring dockerHost;      // empty: Docker Desktop's own pipe
-  bool github = true;
+  bool github = false;
   RepoOpens repoOpens = RepoOpens::Repo;
   std::wstring githubUser;      // public repositories of this account, while there is no token
   std::string githubToken;      // encrypted for this Windows account (see connect.h), never in plain text
   std::wstring githubLogin;     // whose token it is
-  bool on(const std::string& service) const { return service == "docker" ? docker : service == "github" ? github : false; }
+  bool folders = false;
+  std::vector<std::wstring> folderRoots;  // the folders whose folders are listed
+  FolderOpens folderOpens = FolderOpens::Code;
+  bool games = false;
+  bool steam = true, epic = true, gog = true;  // the launchers whose games are listed
+  bool sound = false;
+  bool soundMarks = true;       // the output in use is marked on the wheel
+  bool n8n = false;
+  std::wstring n8nUrl = L"http://localhost:5678";
+  std::string n8nKey;           // encrypted like the GitHub token
+  N8nClick n8nClick = N8nClick::Open;
+  bool n8nMarks = true;         // active workflows marked, failed last runs in red
+  bool on(const std::string& service) const;
 };
 bool pinShown(const Connectors& c, const Pin& p);  // false for a pin of a connector that is switched off
 
@@ -121,6 +135,16 @@ struct Profile {
   std::string skin;             // empty: the main skin. Config::kNoSkin: none. Otherwise a skin of its own
   int layout = -1;              // -1: the main arrangement. Otherwise a LayoutType of its own
   bool locked = false;          // kept out of the wheel: scrolling and switching pass it by
+  std::string layer;            // the layer it is on (always a known one after sanitize)
+};
+
+// The wheel shows one layer at a time: scrolling, Q and E move between the profiles on it, a click of the mouse wheel on
+// the centre (or R) moves to the next layer.
+struct Layer {
+  std::string id;
+  std::wstring name = L"Layer 1";
+  std::string anchor;           // the profile it starts on while profiles are anchored; empty or gone: its first one
+  std::string last;             // the profile last used on it
 };
 
 struct Hotkey {
@@ -220,7 +244,9 @@ struct Config {
   bool taskbarMenu = true;      // offer "Add to Radial Taskbar" beside the menu of a taskbar button
   bool siteLogos = true;        // ask a website for its logo when it is added
   bool reverseScroll = false;   // scrolling down goes to the previous profile
-  std::string startProfile;     // the wheel always opens on this one; empty: the one used last
+  bool anchorLayer = false;     // the wheel always opens on startLayer
+  std::string startLayer;       // empty or gone: the first layer
+  bool anchorProfile = false;   // arriving on a layer, the wheel starts on its anchor profile
   bool backFx = true;           // motion over the darkened desktop
   std::string backFxKind = "skin";  // "skin": the skin's own, or one of backFxKinds()
   std::string helpLang;         // the Help page in another language: "bg"
@@ -228,14 +254,25 @@ struct Config {
 
   int activeProfile = 0;
   std::vector<Profile> profiles;
+  std::vector<Layer> layers;    // never empty after sanitize
 
   Profile& profile();
   const Profile& profile() const { return const_cast<Config*>(this)->profile(); }
   Profile& profileById(const std::string& id);  // the one in use when there is no such profile
   // Locked profiles stay out of the wheel. There is always one that is not locked.
-  int wheelStep(int from, int dir) const;       // the next one the wheel may show that way; `from` when there is none
+  int wheelStep(int from, int dir) const;       // the next one on the same layer the wheel may show; `from` when none
   int wheelIndex() const;                       // the one in use, or the next one that is not locked
   int unlockedCount() const;
+  // Layers
+  int layerIndex(const std::string& id) const;  // -1 when there is no such layer
+  int layerOf(int profile) const;               // its layer; the first one for anything unknown
+  int layerNow() const { return layerOf(activeProfile); }
+  std::vector<int> layerProfiles(int layer) const;  // its profiles, in order
+  int layerStart(int layer) const;              // where the wheel arrives on a layer; -1 when it shows nothing there
+  int layerStep(int from, int dir) const;       // the next layer with something to show; `from` when there is none
+  int openingProfile() const;                   // where the wheel opens, anchors included
+  void useProfile(int index);                   // switch to it, remembering it as its layer's last one
+  std::string newLayer(const std::wstring& name);  // its id
 
   static std::wstring path();
   enum class Load { Ok, Missing, Unreadable };
