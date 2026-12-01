@@ -3,6 +3,7 @@
 #include "common.h"
 #include "bgload.h"
 #include "config.h"
+#include "connect.h"
 #include "hotkey.h"
 #include "scene.h"
 #include "shellutil.h"
@@ -44,7 +45,10 @@ class Preview {
 class SettingsWindow : public UiWindow {
  public:
   // The numbers stay as they were; the sidebar has an order of its own.
-  enum Page { kPins, kLayout, kSkins, kLook, kEffects, kShortcut, kGeneral, kNews, kHelp, kAbout, kProfiles, kPageCount };
+  enum Page { kPins, kLayout, kSkins, kLook, kEffects, kShortcut, kGeneral, kNews, kHelp, kAbout, kProfiles, kConnectors, kPageCount };
+  // What the list under "Add to" shows: installed apps, or what a connector offers ("..." beside Taskbar).
+  enum Source { kSrcApps, kSrcDocker, kSrcGithub, kSrcCount };
+  static constexpr UINT kSourceMsg = WM_APP + 73;  // a connector answered: lParam is its answer
   explicit SettingsWindow(App& app);
   void show(int page);
   void appsReady(void* list);
@@ -52,12 +56,16 @@ class SettingsWindow : public UiWindow {
   void setPage(int p) { page_ = p; }
   void touch() { rev_++; }  // as if a setting had changed
   void dropDevice();
+  void say(const std::wstring& line);  // a short line at the bottom of the window
   // headless checks
   void loadAppsNow();
   void scrollPage(float y) { ui.scrollTo(ui.id("page", page_), y); contentH_[page_] = 4000; }
   void selectFirstPin(bool group);
   void selectUrl();
   void openUrlForm(const std::wstring& url, const std::wstring& picture);
+  void demoSource(int source, bool failed, bool menu);  // made-up containers or repositories; menu: the "..." list open
+  void foldAll(bool fold);
+  void selectService();
 
  protected:
   void paint() override;
@@ -93,6 +101,7 @@ class SettingsWindow : public UiWindow {
   void pageNews(RectF r);
   void pageHelp(RectF r);
   void pageAbout(RectF r);
+  void pageConnectors(RectF r);
   float para(std::wstring_view s, float size = 13.f, int weight = 400, float indent = 0);  // wrapped text, returns its height
   void skinThumb(RectF r, const std::string& id);
 
@@ -163,7 +172,40 @@ class SettingsWindow : public UiWindow {
   void removeProfile(int index);
   void removeAsking(const std::string& id);
   Pin* pinById(const std::string& id);
-  void say(const std::wstring& line);
+
+  // connectors: their page, and their lists on the Pins page
+  struct SourceData {
+    bool busy = false, done = false, ok = false;
+    uint32_t serial = 0;
+    std::wstring err, login;
+    std::vector<ServiceItem> items;
+    int running = 0, total = 0;
+  };
+  SourceData src_[kSrcCount];
+  int source_ = kSrcApps;
+  bool sourceMenuOpen_ = false;          // for the headless pictures
+  void loadSource(int source, bool again = false);
+  void sourceArrived(void* answer);
+  void sourceMenu(RectF button, const Pin* group);
+  void serviceList(RectF in, const Pin* group);
+  void serviceRow(RectF q, const ServiceItem& it, const Pin* group, uint32_t id);
+  void addService(const ServiceItem& it);
+  void serviceFields(Pin& pin, RectF in, float& y, bool& ch);  // the edit panel of a container or repository
+  void sourceStatus(int source, std::wstring& line, bool& good);
+  bool foldCard(const char* key, int source, const wchar_t* glyph, const wchar_t* title, const std::wstring& status, bool& on);
+  void endFold();
+  void foldAllButton(RectF r);
+  void dockerBody();
+  void githubBody();
+  void saveToken();
+  bool boxDone(uint32_t id, bool enter);  // a text box was left or Enter pressed in it
+  std::map<std::string, bool> folded_;   // sections of the Connectors page that are closed
+  std::map<std::string, float> foldH_;   // how tall their insides were last time
+  struct Fold { std::string key; float top = 0, x = 0, w = 0, shown = 0; bool clipped = false; } fold_;
+  std::map<uint32_t, bool> boxFocus_;    // which of those text boxes had the focus last frame
+  std::wstring tokenBuf_, tokenErr_, userBuf_, hostBuf_;
+  bool tokenBusy_ = false;
+  uint32_t tokenSerial_ = 0;
 
   // pictures
   // The website being added is not a pin yet. Every form gets an id of its own, so an answer to a question asked

@@ -19,8 +19,10 @@ const char* const kSide[] = {"right", "left"};
 const char* const kEdge[] = {"bottom", "top", "left", "right", "center"};
 const char* const kLabels[] = {"focused", "always"};
 const char* const kMonitor[] = {"mouse", "primary"};
-const char* const kKind[] = {"app", "file", "url", "group"};
+const char* const kKind[] = {"app", "file", "url", "group", "service"};
 const char* const kPic[] = {"auto", "plain", "tile", "circle"};
+const char* const kDockerClick[] = {"toggle", "open", "start", "restart"};
+const char* const kRepoOpens[] = {"repo", "releases", "issues", "pulls", "actions"};
 
 template <class E, size_t N>
 void readEnum(const Json& j, const char* key, const char* const (&names)[N], E& v) {
@@ -146,6 +148,8 @@ Json pinToJson(const Pin& p) {
   if (p.iconShape != PicShape::Auto) j.set("iconShape", enumJson(kPic, p.iconShape));
   if (p.admin) j.set("admin", true);
   if (p.folder) j.set("folder", true);
+  if (!p.service.empty()) j.set("service", p.service);
+  if (!p.action.empty()) j.set("action", p.action);
   if (p.kind == Pin::Kind::Group) {
     Json a = Json::array();
     for (auto& c : p.children) a.push(pinToJson(c));
@@ -167,6 +171,8 @@ Pin pinFromJson(const Json& j, int depth = 0) {
   readEnum(j, "iconShape", kPic, p.iconShape);
   readB(j, "admin", p.admin);
   readB(j, "folder", p.folder);
+  p.service = j.str("service").substr(0, 20);
+  p.action = j.str("action").substr(0, 20);
   if (auto c = j.find("children"); c && c->isArr() && depth == 0) {
     for (auto& e : c->a)
       if (e.isObj()) {
@@ -324,7 +330,9 @@ Profile& Config::profileById(const std::string& id) {
 
 std::wstring Config::path() { return joinPath(dataDir(), L"config.json"); }
 
-Json Config::toJson() const {
+bool pinShown(const Connectors& c, const Pin& p) { return p.kind != Pin::Kind::Service || c.on(p.service); }
+
+Json Config::toJson(bool secrets) const {
   Json j = Json::object();
   j.set("version", version);
   j.set("firstRun", firstRun);
@@ -416,6 +424,23 @@ Json Config::toJson() const {
   b.set("backFxKind", backFxKind);
   if (!helpLang.empty()) b.set("helpLang", helpLang);
   j.set("behavior", std::move(b));
+
+  Json cn = Json::object(), dk = Json::object(), gh = Json::object();
+  const Connectors& c = connectors;
+  dk.set("on", c.docker);
+  dk.set("click", enumJson(kDockerClick, c.dockerClick));
+  dk.set("launch", c.dockerLaunch);
+  dk.set("marks", c.dockerMarks);
+  dk.set("tell", c.dockerTell);
+  if (!c.dockerHost.empty()) dk.set("host", narrow(c.dockerHost));
+  cn.set("docker", std::move(dk));
+  gh.set("on", c.github);
+  gh.set("opens", enumJson(kRepoOpens, c.repoOpens));
+  if (!c.githubUser.empty()) gh.set("user", narrow(c.githubUser));
+  if (secrets && !c.githubToken.empty()) gh.set("token", c.githubToken);
+  if (secrets && !c.githubLogin.empty()) gh.set("login", narrow(c.githubLogin));
+  cn.set("github", std::move(gh));
+  j.set("connectors", std::move(cn));
 
   j.set("activeProfile", activeProfile);
   Json ps = Json::array();
@@ -528,6 +553,26 @@ void Config::fromJson(const Json& j) {
     backFxKind = b->str("backFxKind", backFxKind).substr(0, 20);
     helpLang = b->str("helpLang").substr(0, 4);
   }
+  if (auto cn = j.find("connectors"); cn && cn->isObj()) {
+    Connectors& c = connectors;
+    if (auto dk = cn->find("docker"); dk && dk->isObj()) {
+      readB(*dk, "on", c.docker);
+      readEnum(*dk, "click", kDockerClick, c.dockerClick);
+      readB(*dk, "launch", c.dockerLaunch);
+      readB(*dk, "marks", c.dockerMarks);
+      readB(*dk, "tell", c.dockerTell);
+      c.dockerHost = trim(widen(dk->str("host")));
+    }
+    if (auto gh = cn->find("github"); gh && gh->isObj()) {
+      readB(*gh, "on", c.github);
+      readEnum(*gh, "opens", kRepoOpens, c.repoOpens);
+      c.githubUser = trim(widen(gh->str("user")));
+      if (gh->find("token")) {  // a backup has none: what this PC has stays
+        c.githubToken = gh->str("token");
+        c.githubLogin = widen(gh->str("login"));
+      }
+    }
+  }
   activeProfile = (int)j.num("activeProfile", 0);
   profiles.clear();
   if (auto p = j.find("profiles"); p && p->isArr()) {
@@ -588,6 +633,11 @@ void Config::sanitize() {
   if (!unlockedCount()) profiles[0].locked = false;
   for (auto& p : profiles)
     if (p.layout < -1 || p.layout >= kLayoutCount) p.layout = -1;
+  Connectors& c = connectors;
+  if (c.dockerHost.size() > 300) c.dockerHost.clear();
+  if (c.githubUser.size() > 39) c.githubUser.clear();
+  if (c.githubToken.size() > 16384) c.githubToken.clear();
+  if (c.githubLogin.size() > 39) c.githubLogin.clear();
 }
 
 Config::Load Config::load(int tries) {
@@ -653,7 +703,7 @@ static void collectLinks(const std::vector<Pin>& pins, Json& out) {
 }
 
 std::string Config::exportText() const {
-  Json j = toJson(), links = Json::object();
+  Json j = toJson(false), links = Json::object();
   for (auto& p : profiles) collectLinks(p.pins, links);
   j.set("links", std::move(links));
   Json images = Json::object();

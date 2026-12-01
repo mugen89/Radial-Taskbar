@@ -8,7 +8,7 @@ sounds included, and can be made, shared and imported. 76 come with it. [SKINS.m
 - Measured: 5 to 10 MB of memory when idle, 30 to 60 MB while it is on screen, 0% CPU while idle. The first frame is on screen
   10 to 30 ms after the shortcut, with a skin as well.
 - C++20, Direct2D + DirectComposition, so every animation runs on the GPU.
-- It only goes online when you ask: for the logo of a website you add, or to look for an update.
+- It only goes online when you ask: for the logo of a website you add, to list your GitHub repositories, or to look for an update.
 
 ![Skins](docs/skins.png)
 
@@ -44,7 +44,7 @@ Updates: Settings > News > Check for updates. Your pins, profiles and settings s
 | Inner circle | One arc per profile: click one to switch. In hold mode rest on it for a moment and let go |
 | Tab / Shift+Tab | Next / previous item |
 | Shift + launch, or middle click | Open a new window even if the app is already running |
-| Right click | Open as administrator, file location, unpin, profiles, settings |
+| Right click | Open as administrator, file location, unpin, profiles, settings; start, stop or restart a container; a repository's other pages |
 | Esc, click outside, click the empty centre | Close |
 
 Running apps are marked. Picking one switches to its window, and an app with several windows
@@ -72,11 +72,26 @@ centre.
   another one. (Windows 11. Windows does not let other programs put entries inside that menu.)
 - **Right-click a file, folder or shortcut** in Explorer or on the desktop > Show more options > Add to Radial Taskbar.
   Shift + right-click opens that menu directly. Send to > Radial Taskbar does the same.
-- **The Pins page**: installed apps, files, folders, websites, groups, import from the taskbar.
+- **The Pins page**: installed apps, files, folders, websites, groups, import from the taskbar, and with the **…** button
+  beside Taskbar your Docker containers and GitHub repositories.
 - **Drop** files, or a link from a browser, onto the settings window.
 - **The pin button** in the centre of the wheel pins the app you were just using.
 
 Both right-click entries can be switched off under Settings > General.
+
+## Connectors
+
+Settings > Connectors links in other services. Each has its own switch: switched off, its pins stay in your list but leave
+the wheel, and it is never asked anything. Every section folds away, and Collapse all / Expand all stays at the top.
+
+- **Docker**: pin a container, or a whole Compose project. A click starts or stops it; it can also start it and open its
+  web page once that answers, only start it, or restart it (for all of them, or per pin). Running containers carry the
+  same mark as running apps, and the centre says what a click will do. Right-click one for Start, Stop, Restart and its
+  web page. When Docker Desktop is not running, the click starts it first. Docker is reached through its own pipe, so no
+  console window opens; another engine can be named as `tcp://host:port`.
+- **GitHub**: pin a repository. A click opens it, or its releases, issues, pull requests or actions. A user name lists the
+  public repositories; a token (fine-grained, read access to metadata) lists the private ones too. The token is
+  encrypted for your Windows account, only ever sent to GitHub, and left out of backups.
 
 ## Pictures
 
@@ -119,6 +134,7 @@ the same everywhere.
   desktop (digital rain, stars, snow, fireflies, embers, bubbles, petals, bats; the skin's own or one for all)
 - **Shortcut**: record any combination; free one-handed combinations are checked live on the PC
 - **General**: startup, right-click entries, website logos, switching to open windows, pointer behaviour, backup
+- **Connectors**: Docker and GitHub, each with its own switch, what a click does, a token for private repositories
 - **News**: updates and what changed. **Help**: how everything works, in English or Bulgarian. **About**: version and how to reach the author
 
 Everything is stored in `%APPDATA%\RadialTaskbar\config.json`, with the previous version kept beside it as
@@ -135,12 +151,16 @@ Needs MinGW-w64 GCC (WinLibs UCRT, 13 or newer), CMake and Ninja on PATH:
 ```
 
 The results land in `dist\`. Every folder below `skins\` is packed into a `.rskin` file on the way. Regression tests (the keyboard hook, the settings file against busy, damaged and lost
-files, pictures and website logos, and skins: formulas, damaged archives and files):
+files, pictures and website logos, skins: formulas, damaged archives and files, and the connectors against a stand-in
+Docker engine of their own):
 
 ```powershell
 cmake -S . -B build -DRT_TESTS=ON; cmake --build build
-$env:RADIALTASKBAR_DATA = "$env:TEMP\rt-test"; .\build\test_hook.exe; .\build\test_config.exe; .\build\test_picture.exe; .\build\test_skin.exe
+$env:RADIALTASKBAR_DATA = "$env:TEMP\rt-test"; .\build\test_hook.exe; .\build\test_config.exe; .\build\test_picture.exe; .\build\test_skin.exe; .\build\test_connect.exe
 ```
+
+`RadialTaskbar.exe --check-connectors --user octocat --secret` shows what the connectors find, only asking: Docker's
+containers and a GitHub account's public repositories.
 
 `RADIALTASKBAR_DATA` points any copy of the program at a separate settings folder, and lets it run beside the
 installed one. `RADIALTASKBAR_LOG` writes a log with opening and frame times.
@@ -155,6 +175,9 @@ keyboard hook exists only while the shortcut is physically held (or if you choos
 
 Skins are data, never code. Their pictures are loaded on worker threads, kept on disk in exactly the size they are drawn
 (so the next opening takes no time) and leave memory with the rest of the graphics.
+
+Docker is asked on a worker thread, and only when the wheel opens on a profile that has containers; the wheel does not wait
+for the answer. GitHub is only ever asked by the settings window: opening a repository needs no network.
 
 ## Source map
 
@@ -179,6 +202,7 @@ Skins are data, never code. Their pictures are loaded on worker threads, kept on
 | `src/icons.*` | Background icon loading |
 | `src/picture.*` | Pictures people choose: decoding, tidying, keeping copies |
 | `src/sitelogo.*` | A website's logo and name |
+| `src/connect.*` | Connectors: Docker through its pipe, GitHub's repositories, encrypted tokens |
 | `src/taskrow.*` | "Add to Radial Taskbar" beside a taskbar button's menu |
 | `src/ui.*` | Immediate-mode controls used by Settings and Setup |
 | `src/settings*.cpp` | Settings pages |

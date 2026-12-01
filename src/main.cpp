@@ -37,6 +37,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     rc = runDiagnose(args);
   } else if (args.has(L"--check-update")) {
     rc = runCheckUpdate(args);
+  } else if (args.has(L"--check-connectors")) {
+    rc = runCheckConnectors(args);
   } else if (args.has(L"--check-skin")) {
     rc = runCheckSkin(args);
   } else if (args.has(L"--pack-skin")) {

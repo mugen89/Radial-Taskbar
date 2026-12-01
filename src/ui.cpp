@@ -459,13 +459,14 @@ static void setClipboard(HWND h, const std::wstring& s) {
   CloseClipboard();
 }
 
-bool Ui::textBox(uint32_t i, RectF r, std::wstring& s, std::wstring_view hint, const wchar_t* icon, bool* entered) {
+bool Ui::textBox(uint32_t i, RectF r, std::wstring& s, std::wstring_view hint, const wchar_t* icon, bool* entered, bool secret) {
   bool changed = false;
   float left = r.l + (icon ? 34.f : 10.f);
   RectF tr(left, r.t, r.r - 8.f, r.b);
   TextStyle ts = font(13.5f);
   ts.ellipsis = false;
-  auto lay = [&](const std::wstring& t) { return gfx().layout(t, ts, 100000.f, r.h()); };
+  // A secret is laid out as one dot per character, so every position in it is the same position in the dots.
+  auto lay = [&](const std::wstring& t) { return gfx().layout(secret ? std::wstring(t.size(), L'\x2022') : t, ts, 100000.f, r.h()); };
   auto xOf = [&](IDWriteTextLayout* l, int pos) {
     float x = 0, y = 0;
     DWRITE_HIT_TEST_METRICS m{};
@@ -574,7 +575,7 @@ bool Ui::textBox(uint32_t i, RectF r, std::wstring& s, std::wstring_view hint, c
           break;
         case 'C':
         case 'X':
-          if (k.ctrl) {
+          if (k.ctrl && !secret) {
             auto q = sel();
             if (q.first != q.second) {
               setClipboard(hwnd, s.substr((size_t)q.first, (size_t)(q.second - q.first)));

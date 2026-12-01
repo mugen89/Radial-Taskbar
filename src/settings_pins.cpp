@@ -66,6 +66,11 @@ void SettingsWindow::selectUrl() {
     if (p.kind == Pin::Kind::Url) selected_ = p.id;
 }
 
+void SettingsWindow::selectService() {
+  for (auto& p : app_.cfg.profile().pins)
+    if (p.kind == Pin::Kind::Service && selected_.empty()) selected_ = p.id;
+}
+
 void SettingsWindow::openUrlForm(const std::wstring& url, const std::wstring& picture) {
   addingUrl_ = true;
   newDraft();
@@ -296,6 +301,23 @@ void SettingsWindow::pastePicture(const std::string& id) {
 void SettingsWindow::askForLogo(const std::string& id) {
   Pin* p = pinById(id);
   if (!p) return;
+  if (p->kind == Pin::Kind::Service && p->service == "github") {  // the owner's picture
+    std::wstring owner = p->target.substr(0, p->target.find(L'/'));
+    if (github::validUser(owner)) app_.fetchLogo(id, L"https://github.com/" + owner + L".png?size=192", p->icon, true);
+    return;
+  }
+  if (p->kind == Pin::Kind::Service && p->service == "docker") {  // whatever its own page offers
+    std::wstring page;
+    for (auto& it : src_[kSrcDocker].items)
+      if (it.target == p->target && it.running) page = it.page;
+    if (!page.empty()) app_.fetchLogo(id, page, p->icon);
+    else if (src_[kSrcDocker].done && src_[kSrcDocker].ok) say(L"Only a running container with a web page can be asked. Start it first");
+    else {
+      loadSource(kSrcDocker, true);
+      say(L"Asking Docker where its page is. Try again in a moment");
+    }
+    return;
+  }
   std::wstring url = isDraft(id) ? pinFromUrl(urlBuf_).target : p->target;
   if (isWebAddress(url) && siteHost(url).size() > 1) app_.fetchLogo(id, url, p->icon);
   else say(isDraft(id) ? L"Type the address of the site first" : L"Only web addresses have a logo to get");
@@ -307,7 +329,7 @@ bool SettingsWindow::logoArrived(const LogoAsk& ask, const std::wstring& image, 
   Pin* p = pinById(ask.pin);
   bool draft = isDraft(ask.pin);
   bool current = p && (!draft || ask.isImage || ask.url == pinFromUrl(urlBuf_).target);  // the address may be another one by now
-  if (image.empty() && current) say(ask.isImage ? L"There is no picture at that address" : L"That site did not offer a logo. Add a picture instead");
+  if (image.empty() && current && !ask.quiet) say(ask.isImage ? L"There is no picture at that address" : L"That site did not offer a logo. Add a picture instead");
   if (!draft) {
     if (!image.empty()) rev_++;
     return false;
@@ -364,14 +386,16 @@ float SettingsWindow::picturePanel(float x, float y, float w, const Pin& pin) {
   RectF well = RectF::xywh(x, y, 72, 72);
   pictureWell(well, pin);
   float bx = well.r + 14, bw = x + w - bx;
-  int n = url ? 3 : 2;
+  bool dk = pin.kind == Pin::Kind::Service && pin.service == "docker", gh = pin.kind == Pin::Kind::Service && pin.service == "github";
+  int n = url || dk || gh ? 3 : 2;
   float one = (bw - 6.f * (n - 1)) / n;
   struct B { const wchar_t* g; const wchar_t* t; };
-  static const B bs[] = {{L"\xEB9F", L"Choose"}, {L"\xE77F", L"Paste"}, {L"\xE774", L"From site"}};
+  B bs[] = {{L"\xEB9F", L"Choose"}, {L"\xE77F", L"Paste"}, {gh ? L"\xE77B" : L"\xE774", dk ? L"Its logo" : gh ? L"Avatar" : L"From site"}};
   for (int i = 0; i < n; i++) {
     RectF b = RectF::xywh(bx + i * (one + 6), y, one, 34);
     bool icon = one > 92.f;
-    static const wchar_t* tips[] = {L"A picture, an icon or a program", L"A picture you copied, or its address (Ctrl+V)", L"Get the logo and name from the website"};
+    const wchar_t* tips[] = {L"A picture, an icon or a program", L"A picture you copied, or its address (Ctrl+V)",
+                             dk ? L"The logo its web page offers, while it runs" : gh ? L"The picture of its owner on GitHub" : L"Get the logo and name from the website"};
     ui.tooltip(b, tips[i]);
     if (ui.button(ui.id("picb", i), b, bs[i].t, Btn::Standard, icon ? bs[i].g : nullptr, !busy)) {
       after([this, id, i] {
@@ -868,7 +892,8 @@ void SettingsWindow::pinList(RectF r) {
       ui.p->rrect(q, 7, ui.pal.accent.withA(0.14f));
       ui.p->rrectStroke(q.inset(0.5f), 7, ui.pal.accent, 1.5f);
     }
-    float op = isDrag ? 0.30f : 1.f;
+    bool away = !pinShown(app_.cfg.connectors, pin);  // its connector is switched off: not on the wheel now
+    float op = isDrag ? 0.30f : away ? 0.5f : 1.f;
     ui.glyph(RectF(q.l + 2, q.t, q.l + 22, q.b), L"\xE784", 12.f, ui.pal.faint.alpha((0.35f + 0.65f * a) * op));
     if (app_.logoBusy(pin.id)) spinner({q.l + 42, q.cy()}, 10);
     else drawPinIcon(pin, {q.l + 42, q.cy()}, 28, op);
@@ -877,7 +902,9 @@ void SettingsWindow::pinList(RectF r) {
     RectF chev(q.r - 34, q.t + 6, q.r - 6, q.b - 6), del(q.r - (grp ? 64 : 34), q.t + 6, q.r - (grp ? 36 : 6), q.b - 6);
     rightEdge = (h || grp) ? del.l - 4 : q.r - 8;
     std::wstring sub = grp ? std::to_wstring(pin.children.size()) + (pin.children.size() == 1 ? L" item" : L" items")
-                     : pin.kind == Pin::Kind::Url ? pin.target : pin.admin ? L"Runs as administrator" : L"";
+                     : pin.kind == Pin::Kind::Url ? pin.target
+                     : pin.kind == Pin::Kind::Service ? serviceSubtitle(pin) + (away ? L" \x00B7 switched off" : L"")
+                     : pin.admin ? L"Runs as administrator" : L"";
     if (sub.empty()) {
       ui.text(RectF(tx, q.t - 0.5f, rightEdge, q.b), pin.name, 13.5f, ui.pal.text.alpha(op));
     } else {
@@ -1000,7 +1027,23 @@ void SettingsWindow::addArea(RectF in, RectF zone, const Pin* group) {
   for (auto& b : all)
     if (!group || b.what != 3) bs.push_back(b);  // no groups inside groups
   int nb = (int)bs.size();
-  float bw = (in.w() - (nb - 1) * 6.f) / nb;
+  const float more = 44.f;  // "...": what the connectors offer
+  float bw = (in.w() - more - nb * 6.f) / nb;
+  {
+    RectF mb(in.r - more, y, in.r, y + 58);
+    uint32_t id = ui.id("addmore");
+    bool on = source_ != kSrcApps, h = ui.hot(mb);
+    if (h) ui.cursor = LoadCursorW(nullptr, IDC_HAND);
+    float a = ui.anim(id, h || ui.popupOwner() == id ? 1.f : 0.f);
+    ui.p->rrect(mb, 8, mix(ui.pal.control, ui.pal.controlHover, a));
+    ui.p->rrectStroke(mb.inset(on ? 0.7f : 0.5f), 8, on ? ui.pal.accent : ui.pal.strokeStrong.alpha(0.6f), on ? 1.4f : 1.f);
+    ui.glyph(mb, L"\xE712", 17.f, on ? ui.pal.accent : ui.pal.text);
+    ui.tooltip(mb, L"More to add: Docker containers and GitHub repositories");
+    if (ui.press(id, mb) || sourceMenuOpen_) {
+      sourceMenuOpen_ = false;
+      sourceMenu(mb, group);
+    }
+  }
   for (int i = 0; i < nb; i++) {
     RectF b = RectF::xywh(in.l + i * (bw + 6), y, bw, 58);
     int what = bs[(size_t)i].what;
@@ -1071,6 +1114,14 @@ void SettingsWindow::addArea(RectF in, RectF zone, const Pin* group) {
     }
     return;
   }
+  if (source_ != kSrcApps) {
+    static const char* const service[] = {"", "docker", "github"};
+    if (app_.cfg.connectors.on(service[source_])) {
+      serviceList(RectF(in.l, y, in.r, in.b), group);
+      return;
+    }
+    source_ = kSrcApps;  // switched off meanwhile
+  }
   ui.textBox(ui.id("search"), RectF(in.l, y, in.r, y + 34), search_, L"Search installed apps", L"\xE721");
   y += 42;
 
@@ -1134,7 +1185,7 @@ void SettingsWindow::editPanel(RectF r, Pin& pin) {
   bool grp = pin.kind == Pin::Kind::Group;
   drawPinIcon(pin, {in.l + 24, in.t + 24}, 44);
   ui.text(RectF(in.l + 60, in.t + 2, in.r - 34, in.t + 26), grp ? L"Edit group" : L"Edit pin", 15.5f, ui.pal.text, 600);
-  ui.text(RectF(in.l + 60, in.t + 25, in.r - 34, in.t + 46), pinSubtitle(pin), 12.f, ui.pal.dim);
+  ui.text(RectF(in.l + 60, in.t + 25, in.r - 34, in.t + 46), pin.kind == Pin::Kind::Service ? serviceSubtitle(pin) : pinSubtitle(pin), 12.f, ui.pal.dim);
   if (ui.iconButton(ui.id("eclose"), RectF(in.r - 30, in.t, in.r, in.t + 30), L"\xE711", L"Close", true, 12.f)) {
     selected_.clear();
     return;
@@ -1181,6 +1232,8 @@ void SettingsWindow::editPanel(RectF r, Pin& pin) {
     ch |= field("edir", L"Start in", pin.workDir, L"Optional");
   } else if (pin.kind == Pin::Kind::Url) {
     ch |= field("eurl", L"Address", pin.target, L"https://");
+  } else if (pin.kind == Pin::Kind::Service) {
+    serviceFields(pin, in, y, ch);
   }
   y += picturePanel(in.l, y, in.w(), pin);
   if (pin.kind == Pin::Kind::File || pin.kind == Pin::Kind::App) {
@@ -1200,7 +1253,10 @@ void SettingsWindow::editPanel(RectF r, Pin& pin) {
   float bw = std::min(110.f, (foot.w() - 16) / 3);
   bool rem = ui.button(ui.id("erem"), RectF(foot.l, foot.t, foot.l + bw, foot.b), L"Unpin", Btn::Danger, bw > 100 ? L"\xE74D" : nullptr);
   bool done = ui.button(ui.id("edone"), RectF(foot.r - bw, foot.t, foot.r, foot.b), L"Done", Btn::Accent);
-  if (ui.button(ui.id("etest"), RectF(foot.r - bw * 2 - 8, foot.t, foot.r - bw - 8, foot.b), L"Try it")) launchPin(pin);
+  if (ui.button(ui.id("etest"), RectF(foot.r - bw * 2 - 8, foot.t, foot.r - bw - 8, foot.b), L"Try it")) {
+    if (pin.kind != Pin::Kind::Service) launchPin(pin);
+    else if (!launchService(pin, app_.cfg.connectors)) say(serviceTitle(pin.service) + L" is switched off in Connectors");
+  }
   if (rem) {
     removeAsking(selected_);
   } else if (done) {

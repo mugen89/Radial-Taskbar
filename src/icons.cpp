@@ -1,5 +1,6 @@
 #include "icons.h"
 
+#include "connect.h"
 #include "picture.h"
 
 #include <process.h>
@@ -21,6 +22,10 @@ std::wstring IconCache::keyFor(const Pin& pin) {
   switch (pin.kind) {
     case Pin::Kind::App: return L"app|" + pin.target;
     case Pin::Kind::File: return L"file|" + expandEnv(pin.target);
+    case Pin::Kind::Service: {  // a container wears Docker's own icon until it has a picture
+      std::wstring f = serviceIconFile(pin);
+      return f.empty() ? std::wstring() : L"file|" + f;
+    }
     default: return {};
   }
 }

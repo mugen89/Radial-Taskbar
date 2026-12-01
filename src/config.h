@@ -78,18 +78,40 @@ std::string styleText(const Style& s);
 void readStyle(const Json& j, Style& s);  // takes over what is there, within limits
 
 struct Pin {
-  enum class Kind { App, File, Url, Group };
+  enum class Kind { App, File, Url, Group, Service };
   std::string id;
   Kind kind = Kind::File;
   std::wstring name;
-  std::wstring target;   // App: AppUserModelID, File: path, Url: address
+  std::wstring target;   // App: AppUserModelID, File: path, Url: address, Service: what in the service (connect.h)
   std::wstring args, workDir;
   std::wstring icon;     // optional override: file path, optionally ",index"
   PicShape iconShape = PicShape::Auto;
   bool admin = false;
   bool folder = false;   // remembered when pinned, so opening never has to touch the disk
+  std::string service;   // Service: "docker" or "github"
+  std::string action;    // Service: what a click does; empty: as set on the Connectors page
   std::vector<Pin> children;
 };
+
+// Services whose things can be pinned (Settings > Connectors). One that is switched off asks nothing of anybody, and
+// its pins stay in the list but leave the wheel until it is on again.
+enum class DockerClick { Toggle, StartOpen, Start, Restart };
+enum class RepoOpens { Repo, Releases, Issues, Pulls, Actions };
+struct Connectors {
+  bool docker = true;
+  DockerClick dockerClick = DockerClick::Toggle;
+  bool dockerLaunch = true;     // a click starts Docker Desktop first when it is not running
+  bool dockerMarks = true;      // the wheel marks running containers like running apps
+  bool dockerTell = true;       // a note from the tray icon once a container has started or stopped
+  std::wstring dockerHost;      // empty: Docker Desktop's own pipe
+  bool github = true;
+  RepoOpens repoOpens = RepoOpens::Repo;
+  std::wstring githubUser;      // public repositories of this account, while there is no token
+  std::string githubToken;      // encrypted for this Windows account (see connect.h), never in plain text
+  std::wstring githubLogin;     // whose token it is
+  bool on(const std::string& service) const { return service == "docker" ? docker : service == "github" ? github : false; }
+};
+bool pinShown(const Connectors& c, const Pin& p);  // false for a pin of a connector that is switched off
 
 struct Profile {
   std::string id;
@@ -202,6 +224,7 @@ struct Config {
   bool backFx = true;           // motion over the darkened desktop
   std::string backFxKind = "skin";  // "skin": the skin's own, or one of backFxKinds()
   std::string helpLang;         // the Help page in another language: "bg"
+  Connectors connectors;
 
   int activeProfile = 0;
   std::vector<Profile> profiles;
@@ -223,7 +246,7 @@ struct Config {
   std::string exportText() const;                                   // includes the shortcuts and pictures pins use
   static bool checkBackup(const std::string& text, int& profiles, int& pins);
   bool importText(const std::string& text);
-  Json toJson() const;
+  Json toJson(bool secrets = true) const;  // a backup leaves out what only opens on this PC anyway
   void fromJson(const Json& j);
   void sanitize();
 };

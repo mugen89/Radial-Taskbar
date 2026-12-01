@@ -24,5 +24,6 @@ int runFuzzSkin(const Args& a);   // --fuzz-skin <id> <rounds>
 int runPackSkin(const Args& a);   // --pack-skin <folder> <file>
 int runDiagnose(const Args& a);  // how pins match running programs; no window titles
 int runCheckUpdate(const Args& a);  // --check-update [--as-version 0.9.0] [--download]: what the News button would find
+int runCheckConnectors(const Args& a);  // --check-connectors [--no-docker] [--user octocat] [--secret]: only asks, changes nothing
 
 }  // namespace rt

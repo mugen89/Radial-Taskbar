@@ -81,6 +81,12 @@ LRESULT SettingsWindow::onMessage(UINT m, WPARAM w, LPARAM l, bool& handled) {
     invalidate();
     return 0;
   }
+  if (m == kSourceMsg) {
+    handled = true;
+    void* answer = (void*)l;
+    after([this, answer] { sourceArrived(answer); });
+    return 0;
+  }
   if (m == WM_APP_SHOW) {
     handled = true;
     show((int)(INT_PTR)w);

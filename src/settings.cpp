@@ -243,7 +243,7 @@ void SettingsWindow::paint() {
   sidebar(RectF(v.l, v.t, v.l + kSide, v.b));
   RectF body(v.l + kSide, v.t, v.r, v.b);
   previewOn_ = false;
-  static const wchar_t* titles[] = {L"Pins", L"Layout", L"Skins", L"Look", L"Effects", L"Shortcut", L"General", L"News", L"Help", L"About", L"Profiles"};
+  static const wchar_t* titles[] = {L"Pins", L"Layout", L"Skins", L"Look", L"Effects", L"Shortcut", L"General", L"News", L"Help", L"About", L"Profiles", L"Connectors"};
   static const wchar_t* subs[] = {
       L"Everything on your wheel. Drag to reorder, drop files or links anywhere on this window to add them.",
       L"Choose how your pins are arranged and where they appear.",
@@ -255,9 +255,16 @@ void SettingsWindow::paint() {
       L"Updates, and what changed in each version.",
       L"How to use " RT_NAME L", from the first press to your own skins.",
       L"Who makes it, and how to reach us.",
-      L"A skin and an arrangement for every profile, and how you move between them."};
+      L"A skin and an arrangement for every profile, and how you move between them.",
+      L"Pin containers, repositories and more. Each service can be switched off."};
+  static_assert(sizeof titles / sizeof *titles == kPageCount && sizeof subs / sizeof *subs == kPageCount);
   bool bg = page_ == kHelp && app_.cfg.helpLang == "bg";
-  header(RectF(body.l + 28, body.t + 18, body.r - 28, body.t + 82), bg ? L"\x041F\x043E\x043C\x043E\x0449" : titles[page_],
+  float headR = body.r - 28;
+  if (page_ == kConnectors) {  // always in sight, however far the page is scrolled
+    foldAllButton(RectF(body.r - 28 - 150, body.t + 34, body.r - 28, body.t + 68));
+    headR -= 164;
+  }
+  header(RectF(body.l + 28, body.t + 18, headR, body.t + 82), bg ? L"\x041F\x043E\x043C\x043E\x0449" : titles[page_],
          bg ? L"\x041A\x0430\x043A \x0441\x0435 \x0438\x0437\x043F\x043E\x043B\x0437\x0432\x0430 " RT_NAME L": \x043E\x0442 \x043F\x044A\x0440\x0432\x043E\x0442\x043E \x043D\x0430\x0442\x0438\x0441\x043A\x0430\x043D\x0435 \x0434\x043E \x0441\x043E\x0431\x0441\x0442\x0432\x0435\x043D\x0438\x0442\x0435 \x0432\x0438 \x0441\x043A\x0438\x043D\x043E\x0432\x0435." : subs[page_]);
   RectF area(body.l + 28, body.t + 92, body.r - 20, body.b - 16);
   bool withPreview = page_ == kLayout || page_ == kSkins || page_ == kLook || page_ == kEffects;
@@ -284,6 +291,7 @@ void SettingsWindow::paint() {
       case kHelp: pageHelp(area); break;
       case kAbout: pageAbout(area); break;
       case kProfiles: pageProfiles(area); break;
+      case kConnectors: pageConnectors(area); break;
     }
     float hh = c_.y - start + 24;
     if (fabsf(hh - contentH_[page_]) > 0.5f) ui.animating = true;
@@ -386,9 +394,9 @@ void SettingsWindow::sidebar(RectF r) {
   struct N { int page; const wchar_t* icon; const wchar_t* label; };
   static const N nav[] = {{kPins, L"\xE718", L"Pins"},         {kProfiles, L"\xE77B", L"Profiles"}, {kLayout, L"\xE8A9", L"Layout"},
                           {kSkins, L"\xE771", L"Skins"},       {kLook, L"\xE790", L"Look"},         {kEffects, L"\xE945", L"Effects"},
-                          {kShortcut, L"\xE765", L"Shortcut"}, {kGeneral, L"\xE713", L"General"},   {kNews, L"\xE789", L"News"},
-                          {kHelp, L"\xE9CE", L"Help"},         {kAbout, L"\xE946", L"About"}};
-  const int count = (int)(sizeof nav / sizeof nav[0]), apart = 8;  // News, Help and About sit a little apart
+                          {kShortcut, L"\xE765", L"Shortcut"}, {kGeneral, L"\xE713", L"General"},   {kConnectors, L"\xE71B", L"Connectors"},
+                          {kNews, L"\xE789", L"News"},         {kHelp, L"\xE9CE", L"Help"},         {kAbout, L"\xE946", L"About"}};
+  const int count = (int)(sizeof nav / sizeof nav[0]), apart = 9;  // News, Help and About sit a little apart
   float top = r.t + 92, step = clampf((r.b - 104 - top - 12) / count, 30.f, 42.f), ih = step - 4;
   auto yOf = [&](int i) { return top + i * step + (i >= apart ? 12.f : 0.f); };
   int at = 0;

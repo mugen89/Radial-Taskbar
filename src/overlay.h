@@ -10,6 +10,7 @@
 namespace rt {
 
 class App;
+struct DockerStates;
 
 class Overlay {
  public:
@@ -39,6 +40,7 @@ class Overlay {
   void dropDevice();
 
   static constexpr UINT kShotMsg = WM_APP + 40;
+  static constexpr UINT kStatesMsg = WM_APP + 41;  // what Docker said runs: lParam DockerStates*
 
   // numbers for the diagnostics line and the self test
   double lastOpenMs = 0, lastFrameMs = 0;
@@ -47,7 +49,7 @@ class Overlay {
   static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l);
   LRESULT handle(UINT m, WPARAM w, LPARAM l);
   bool tryOpen(bool byHotkey);
-  void buildScene(bool animate);
+  void buildScene(bool animate, bool shown = true);  // shown: it is opening or open, so what runs is worth asking
   void startCapture();
   void warmArt(ID2D1Bitmap1* into);
   void captureArrived(void* shot);
@@ -85,6 +87,8 @@ class Overlay {
   RectF area_;                         // drawn part of the monitor
   Spring tiltX_, tiltY_;
   Pick lastPick_;
+  std::shared_ptr<DockerStates> states_;  // what Docker said runs, last time it was asked
+  uint32_t statesAsk_ = 0;
 
   ComPtr<IDCompositionTarget> target_;
   ComPtr<IDCompositionVisual> root_, dimVisual_, sceneVisual_, fxVisual_;

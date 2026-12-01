@@ -4,6 +4,7 @@
 
 #include <atomic>
 
+#include "connect.h"
 #include "icons.h"
 #include "install.h"
 #include "picture.h"
@@ -160,6 +161,7 @@ int App::run(HINSTANCE inst, const Args& args) {
   SetCurrentProcessExplicitAppUserModelID(kAppUserModelId);
   taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
   if (!makeHiddenWindow(hiddenWindowClass())) return 1;
+  serviceReplyTo(hwnd_, WM_APP_SERVICE);
 
   Config::Load st = cfg.load();
   bool loaded = st == Config::Load::Ok;
@@ -343,6 +345,7 @@ int App::runSettings(HINSTANCE inst, const Args& args) {
   }
   SetCurrentProcessExplicitAppUserModelID(kAppUserModelId);
   if (!makeHiddenWindow(RT_ID L"SettingsHost" + instanceSuffix())) return 1;
+  serviceReplyTo(hwnd_, WM_APP_SERVICE);
   if (cfg.load() == Config::Load::Unreadable) {
     MessageBoxW(nullptr, L"Your settings file is in use by another program right now. Please try again in a moment.", RT_NAME, MB_ICONINFORMATION);
     return 1;
@@ -651,9 +654,9 @@ bool App::logoBusy(const std::string& id) const {
   return false;
 }
 
-void App::fetchLogo(const std::string& id, const std::wstring& url, const std::wstring& was, bool isImage) {
+void App::fetchLogo(const std::string& id, const std::wstring& url, const std::wstring& was, bool isImage, bool quiet) {
   if (!hwnd_ || !isWebAddress(url) || logoBusy(id)) return;
-  logos_.push_back({++logoSerial_, id, url, was, isImage, false});
+  logos_.push_back({++logoSerial_, id, url, was, isImage, false, quiet});
   startLogos();
 }
 
@@ -915,6 +918,15 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
       if (settings_) settings_->appsReady((void*)l);
       return 0;
     case WM_APP_LOGO: logoAnswered((void*)l); return 0;
+    case WM_APP_SERVICE: {
+      std::unique_ptr<ServiceNote> n((ServiceNote*)l);
+      if (role == Role::Settings) {
+        if (settings_) settings_->say(n->title + L": " + n->text);
+      } else if (n->error || cfg.connectors.dockerTell) {
+        notify(n->title, n->text);
+      }
+      return 0;
+    }
     case WM_APP_TRAY:
       switch (LOWORD(l)) {
         case WM_CONTEXTMENU: trayMenu(); break;

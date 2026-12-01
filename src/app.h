@@ -20,6 +20,7 @@ struct LogoAsk {
   std::string pin;
   std::wstring url, was;   // was: the picture at that moment. A newer choice is never replaced by the answer
   bool isImage = false, started = false;
+  bool quiet = false;      // nobody asked for it: no word when there is nothing
 };
 
 class App {
@@ -66,7 +67,7 @@ class App {
   bool ungroup(const std::string& id);
 
   // pictures for websites: looked up by a helper process, the answer arrives later
-  void fetchLogo(const std::string& pinId, const std::wstring& url, const std::wstring& was = {}, bool isImage = false);
+  void fetchLogo(const std::string& pinId, const std::wstring& url, const std::wstring& was = {}, bool isImage = false, bool quiet = false);
   void cancelLogo(const std::string& pinId);
   void wantLogo(const Pin& p);     // when it is a new website without a picture and the person allows it
   bool logoBusy(const std::string& pinId) const;
@@ -124,6 +125,7 @@ enum AppMessages : UINT {
   WM_APP_SHOW,       // to the settings window: come to the front, wParam = page
   WM_APP_SAVED,      // the settings file was written: wParam ok, lParam which save
   WM_APP_LOGO,       // a website answered: lParam LogoResult*
+  WM_APP_SERVICE,    // a click on a container or repository is done: lParam ServiceNote*
 };
 
 }  // namespace rt

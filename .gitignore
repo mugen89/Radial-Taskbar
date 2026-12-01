@@ -1,5 +1,6 @@
 # build output: build.ps1 makes these
 build/
+build-tests/
 dist/
 *.obj
 __pycache__/

@@ -3,6 +3,7 @@
 #include "update.h"
 
 #include "app.h"
+#include "connect.h"
 #include "scene.h"
 #include "live.h"
 #include "settings.h"
@@ -183,6 +184,11 @@ int runSnapshot(const Args& a) {
   prof.color = cfg.style.accent;
   prof.pins = a.has(L"--taskbar") ? importTaskbarPins() : demoPins(a.num(L"--items", 10), a.has(L"--groups"));
   demoPictures(a, prof.pins);
+  if (a.has(L"--service-pins")) {  // a running container, a stopped project and a repository, first on the wheel
+    ServiceItem box{"docker", L"n8n", L"n8n", L"", L"", L"", true, false, false}, stack{"docker", L"compose:pgstack", L"pgstack", L"", L"", L"", false, true, false},
+        repo{"github", L"octocat/Hello-World", L"Hello-World", L"", L"", L"", false, false, false};
+    prof.pins.insert(prof.pins.begin(), {servicePin(box), servicePin(stack), servicePin(repo)});
+  }
   cfg.profiles.push_back(prof);
   static const wchar_t* names[] = {L"Work", L"Games", L"Home", L"Design", L"Music", L"Studio", L"Servers", L"Travel", L"Reading", L"Finance", L"Photos", L"Misc"};
   static const uint32_t cols[] = {0x4CA8FF, 0xFF8A4C, 0x35D6A0, 0xC58BFF, 0xFFD24C, 0xFF6B9A, 0x5CE1E6, 0x9BE15D};
@@ -223,6 +229,11 @@ int runSnapshot(const Args& a) {
   for (size_t i = 0; i < L->model.items.size(); i++) {
     auto& it = L->model.items[i];
     if (it.isGroup()) continue;
+    if (it.pin.kind == Pin::Kind::Service) {  // as Docker would answer: the container runs, the project does not
+      if (it.pin.service == "docker" && it.pin.target == L"n8n") { it.windows = 1; it.sub = L"Running \x00B7 click to stop"; }
+      else if (it.pin.service == "docker") it.sub = L"Stopped \x00B7 click to start";
+      continue;
+    }
     if (i == 0) { it.windows = 1; it.active = true; it.sub = L"Open"; }
     if (i == 3) { it.windows = 2; it.sub = L"2 windows"; }
     if (i == 5) { it.windows = 1; it.sub = L"Open"; }
@@ -391,6 +402,41 @@ int runCheckUpdate(const Args& a) {
     say(std::string("download: ") + names[(int)n.state] + ", " + narrow(n.file) + ", " + std::to_string(n.got) + " bytes" + (n.error.empty() ? "" : ", " + narrow(n.error)));
   }
   return n.state == Updater::State::Failed ? 1 : 0;
+}
+
+// What the connectors find, only asking: Docker's containers, and the public repositories of a GitHub account.
+int runCheckConnectors(const Args& a) {
+  int bad = 0;
+  if (!a.has(L"--no-docker")) {
+    double t0 = nowSec();
+    docker::Listing l = docker::list(a.get(L"--docker-host"));
+    char ms[32];
+    snprintf(ms, sizeof ms, "%.0f ms", (nowSec() - t0) * 1000.0);
+    say(std::string("docker: ") + (l.ok ? "answers" : "no answer") + " in " + ms + ", " + std::to_string(l.list.size()) + " containers" + (l.err.empty() ? "" : ", " + narrow(l.err)));
+    for (auto& it : dockerItems(l)) say("  " + narrow(it.name) + " | " + narrow(it.target) + " | " + narrow(it.sub) + (it.page.empty() ? "" : " | " + narrow(it.page)));
+    bad += !l.ok;
+  }
+  if (a.has(L"--user")) {
+    double t0 = nowSec();
+    github::Listing g = github::list({}, a.get(L"--user"));
+    char ms[32];
+    snprintf(ms, sizeof ms, "%.0f ms", (nowSec() - t0) * 1000.0);
+    say(std::string("github: ") + (g.ok ? "answers" : "no answer") + " in " + ms + ", " + std::to_string(g.list.size()) + " repositories of " + narrow(g.login) + (g.err.empty() ? "" : ", " + narrow(g.err)));
+    for (size_t i = 0; i < g.list.size(); i++) {
+      auto& r = g.list[i];
+      say("  " + narrow(r.full) + (r.priv ? " (private)" : "") + (r.fork ? " (fork)" : "") + (r.archived ? " (archived)" : "") + " | " + narrow(r.desc));
+      if (i == 0)
+        for (int k = 0; k < 5; k++) say("    opens " + narrow(github::urlFor(r.full, (RepoOpens)k)));
+    }
+    bad += !g.ok;
+  }
+  if (a.has(L"--secret")) {  // encrypted for this account and back
+    std::string kept = protectSecret("ghp_0123456789abcdefghijABCDEFGHIJ0123"), back;
+    bool ok = !kept.empty() && unprotectSecret(kept, back) && back == "ghp_0123456789abcdefghijABCDEFGHIJ0123" && kept.find("ghp_") == std::string::npos;
+    say(std::string("secret: ") + (ok ? "kept and read back" : "FAILED") + ", " + std::to_string(kept.size()) + " characters stored");
+    bad += !ok;
+  }
+  return bad ? 1 : 0;
 }
 
 int runDumpLooks(const Args& a) {
@@ -600,6 +646,18 @@ int runSettingsShot(const Args& a) {
   p.name = L"Work";
   p.id = "w";
   p.pins = demoPins(a.num(L"--items", 11), true);
+  if (a.has(L"--service-pins")) {  // a container, a Compose project and a repository
+    ServiceItem items[3];
+    items[0] = {"docker", L"n8n-n8n-1", L"n8n", L"", L"", L"", true, false, false};
+    items[1] = {"docker", L"compose:pgstack", L"pgstack", L"", L"", L"", false, true, false};
+    items[2] = {"github", L"octocat/Hello-World", L"Hello-World", L"", L"", L"", false, false, false};
+    size_t at = std::min<size_t>(2, p.pins.size());
+    for (int i = 2; i >= 0; i--) {
+      Pin s = servicePin(items[i]);
+      if (i == 2) s.action = "releases";
+      p.pins.insert(p.pins.begin() + (ptrdiff_t)at, s);
+    }
+  }
   if (a.has(L"--picture"))
     for (auto& x : p.pins)
       if (x.kind == Pin::Kind::Url) {
@@ -643,6 +701,22 @@ int runSettingsShot(const Args& a) {
   if (a.has(L"--select-url")) win.selectUrl();
   if (a.has(L"--url-form")) win.openUrlForm(a.get(L"--url-form"), a.get(L"--picture"));
   if (a.has(L"--apps")) win.loadAppsNow();
+  // Connectors: made-up containers and repositories, so nothing is asked of Docker or GitHub
+  if (a.has(L"--signed-in")) {
+    app.cfg.connectors.githubToken = "dpapi:shown-only";
+    app.cfg.connectors.githubLogin = L"octocat";
+  }
+  if (a.has(L"--connectors-off")) app.cfg.connectors.docker = app.cfg.connectors.github = false;
+  if (a.has(L"--connectors")) {
+    win.demoSource(SettingsWindow::kSrcGithub, a.has(L"--github-failed"), false);
+    win.demoSource(SettingsWindow::kSrcDocker, a.has(L"--docker-failed"), false);
+  }
+  if (a.has(L"--source")) {
+    std::wstring s = a.get(L"--source");
+    win.demoSource(s == L"github" ? SettingsWindow::kSrcGithub : s == L"docker" ? SettingsWindow::kSrcDocker : SettingsWindow::kSrcApps, a.has(L"--source-failed"), a.has(L"--source-menu"));
+  }
+  if (a.has(L"--fold")) win.foldAll(true);
+  if (a.has(L"--select-service")) win.selectService();
   if (a.has(L"--scroll")) win.scrollPage(a.real(L"--scroll", 0));
   bool ok = win.renderTo(t.Get(), w, h, 3, a.has(L"--dark"));
   icons().waitIdle(6000);

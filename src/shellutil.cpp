@@ -318,6 +318,8 @@ std::vector<Pin> importTaskbarPins() {
 
 static bool samePin(const Pin& a, const Pin& b) {
   if (a.kind == Pin::Kind::Group || b.kind == Pin::Kind::Group) return false;
+  if (a.kind == Pin::Kind::Service || b.kind == Pin::Kind::Service)
+    return a.kind == b.kind && a.service == b.service && toLower(a.target) == toLower(b.target);
   if (a.kind == b.kind && toLower(a.target) == toLower(b.target) && a.args == b.args) return true;
   if (a.kind == Pin::Kind::Url || b.kind == Pin::Kind::Url) return false;
   MatchInfo x = resolveMatch(a), y = resolveMatch(b);
@@ -367,7 +369,8 @@ void startLaunch(LaunchJob* j) {
 }  // namespace
 
 void launchPin(const Pin& pin, bool admin) {
-  if (pin.kind == Pin::Kind::Group || pin.target.empty()) return;
+  // A container or repository is opened by its connector (launchService), which knows the settings for it.
+  if (pin.kind == Pin::Kind::Group || pin.kind == Pin::Kind::Service || pin.target.empty()) return;
   auto* j = new LaunchJob;
   j->admin = admin || pin.admin;
   j->args = pin.args;
@@ -406,6 +409,7 @@ std::wstring pinSubtitle(const Pin& pin) {
     case Pin::Kind::App: return L"App";
     case Pin::Kind::Url: return pin.target;
     case Pin::Kind::Group: return std::to_wstring(pin.children.size()) + (pin.children.size() == 1 ? L" item" : L" items");
+    case Pin::Kind::Service: return widen(pin.service) + L" \x00B7 " + pin.target;  // connect.h words it better
     default: {
       std::wstring t = expandEnv(pin.target);
       if (fileExt(t) == L".lnk") return L"Shortcut";
@@ -566,7 +570,7 @@ void WindowList::snapshot(HWND ignore1, HWND ignore2) {
 
 std::vector<int> WindowList::matching(const Pin& pin) const {
   std::vector<int> out;
-  if (pin.kind == Pin::Kind::Group || pin.kind == Pin::Kind::Url) return out;
+  if (pin.kind == Pin::Kind::Group || pin.kind == Pin::Kind::Url || pin.kind == Pin::Kind::Service) return out;
   MatchInfo m = resolveMatch(pin);
   if (m.aumid.empty() && m.exe.empty()) return out;
   for (size_t i = 0; i < wins.size(); i++) {

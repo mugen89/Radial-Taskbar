@@ -2,6 +2,7 @@
 
 #include <process.h>
 
+#include "connect.h"
 #include "live.h"
 
 namespace rt {
@@ -13,8 +14,18 @@ static SceneItem makeItem(const Config& cfg, const Pin& pin, const WindowList* r
   it.label = pin.name;
   it.iconKey = IconCache::keyFor(pin);
   if (pin.kind == Pin::Kind::Group) {
-    for (auto& c : pin.children) it.kids.push_back(makeItem(cfg, c, running, false));
+    for (auto& c : pin.children)
+      if (pinShown(cfg.connectors, c)) it.kids.push_back(makeItem(cfg, c, running, false));
     it.sub = std::to_wstring(it.kids.size()) + (it.kids.size() == 1 ? L" item" : L" items");
+    return it;
+  }
+  if (pin.kind == Pin::Kind::Service) {  // what runs arrives a moment later (Overlay::dockerStates)
+    if (pin.service == "docker") {
+      it.sub = pin.target.rfind(L"compose:", 0) == 0 ? L"Compose project" : L"Container";
+    } else if (pin.service == "github") {
+      static const wchar_t* const opens[] = {L"Repository", L"Releases", L"Issues", L"Pull requests", L"Actions"};
+      it.sub = opens[(int)repoOpensFor(pin, cfg.connectors)];
+    }
     return it;
   }
   if (running) {
@@ -63,7 +74,8 @@ SceneModel buildModel(const Config& cfg, const WindowList* running) {
     if (cfg.layoutFor(q) == shows) m.ringFor = std::max(m.ringFor, (int)q.pins.size());
   }
   m.profileCount = (int)m.tabs.size();
-  for (auto& pin : p.pins) m.items.push_back(makeItem(cfg, pin, running, true));
+  for (auto& pin : p.pins)
+    if (pinShown(cfg.connectors, pin)) m.items.push_back(makeItem(cfg, pin, running, true));
   return m;
 }
 

@@ -3,10 +3,47 @@
 #include <process.h>
 
 #include "app.h"
+#include "connect.h"
 #include "live.h"
 #include "sound.h"
 
 namespace rt {
+
+// ---------------------------------------------------------------- containers
+// A running container carries the same mark as a running app, and its second line says what a click will do.
+static void markDocker(SceneItem& it, const DockerStates& s, const Connectors& c) {
+  if (it.pin.kind != Pin::Kind::Service || it.pin.service != "docker") return;
+  it.active = false;
+  it.windows = 0;
+  if (!s.l.ok) {
+    it.sub = L"Docker is not running";
+    return;
+  }
+  auto ts = docker::targets(s.l, it.pin.target);
+  int up = 0;
+  for (auto* t : ts) up += t->running();
+  if (ts.empty()) {
+    it.sub = L"Not found in Docker";
+    return;
+  }
+  it.windows = up > 0 ? 1 : 0;
+  std::wstring state = !up ? std::wstring(L"Stopped") : ts.size() > 1 && up < (int)ts.size() ? std::to_wstring(up) + L" of " + std::to_wstring(ts.size()) + L" running" : L"Running";
+  const wchar_t* click = nullptr;
+  switch (dockerClickFor(it.pin, c)) {
+    case DockerClick::Toggle: click = up ? L"click to stop" : L"click to start"; break;
+    case DockerClick::StartOpen: click = up ? L"click to open" : L"click to start"; break;
+    case DockerClick::Start: click = up ? nullptr : L"click to start"; break;
+    case DockerClick::Restart: click = up ? L"click to restart" : L"click to start"; break;
+  }
+  it.sub = click ? state + L" \x00B7 " + click : state;
+}
+
+static void markDocker(SceneModel& m, const DockerStates& s, const Connectors& c) {
+  for (auto& it : m.items) {
+    markDocker(it, s, c);
+    for (auto& k : it.kids) markDocker(k, s, c);
+  }
+}
 
 bool Overlay::create(HINSTANCE inst) {
   std::wstring cls = RT_ID L"Overlay" + instanceSuffix();
@@ -54,7 +91,7 @@ V2 Overlay::cursorLocal() const {
   return {(float)(p.x - mon_.left), (float)(p.y - mon_.top)};
 }
 
-void Overlay::buildScene(bool animate) {
+void Overlay::buildScene(bool animate, bool shown) {
   const Config& cfg = app_.cfg;
   LayoutType lt = cfg.layoutNow();  // the profile in use may have an arrangement of its own
   if (layout_ && layout_->cfg.layout != lt) {
@@ -65,6 +102,11 @@ void Overlay::buildScene(bool animate) {
   dressLayout(*layout_, cfg, true);
   if (!systemAnimationsEnabled()) layout_->cfg.reduceMotion = true;
   layout_->model = buildModel(cfg, cfg.showRunning || cfg.switchToRunning || cfg.windowsFan ? &wins_ : nullptr);
+  if (shown && wantsDockerStates(cfg.connectors, cfg.profile().pins)) {
+    // What was seen a little while ago shows at once; the fresh answer follows in a few milliseconds.
+    if (states_ && nowSec() - states_->at < 600) markDocker(layout_->model, *states_, cfg.connectors);
+    askDockerStates(cfg.connectors.dockerHost, hwnd_, kStatesMsg, ++statesAsk_);
+  }
   HMONITOR hm = MonitorFromRect(&mon_, MONITOR_DEFAULTTONEAREST);
   MONITORINFO mi{};
   mi.cbSize = sizeof mi;
@@ -243,7 +285,7 @@ void Overlay::prepare() {
   if (!GetMonitorInfoW(MonitorFromPoint(cursorBefore_, MONITOR_DEFAULTTONEAREST), &mi)) return;
   mon_ = mi.rcMonitor;
   holding_ = false;
-  buildScene(false);
+  buildScene(false, false);  // nothing is shown yet, so Docker is not asked
   auto t = gfx().target(16, 16);
   skinArt().quiet(true);   // for the disk cache; nobody looks at them yet
   warmArt(t.Get());
@@ -631,7 +673,9 @@ void Overlay::commit(Pick p, bool forceNew, bool admin) {
     return;
   }
   SceneItem item = *it;
-  if (item.hwnd) {
+  if (item.pin.kind == Pin::Kind::Service) {
+    launchService(item.pin, app_.cfg.connectors);
+  } else if (item.hwnd) {
     focusWindow(item.hwnd);
   } else if (app_.cfg.switchToRunning && !forceNew && !admin && item.windows > 0) {
     auto hits = wins_.matching(item.pin);
@@ -812,10 +856,35 @@ void Overlay::contextMenu(POINT sp) {
   bool has = it && !it->isGroup();
   if (it) pin = it->pin;
   if (it) win = it->hwnd;
-  enum { kNew = 1, kAdmin, kWhere, kRemove, kClose, kPinCurrent, kSettings, kUngroup, kProfile0 = 100, kSkin0 = 1000 };
+  enum { kNew = 1, kAdmin, kWhere, kRemove, kClose, kPinCurrent, kSettings, kUngroup, kProfile0 = 100, kService0 = 900, kSkin0 = 1000 };
   std::vector<std::string> skinIds{std::string()};
+  std::vector<std::string> verbs;  // what the service entries ask for
   HMENU m = CreatePopupMenu();
-  if (has && !win) {
+  if (has && !win && pin.kind == Pin::Kind::Service) {
+    if (pin.service == "docker") {
+      int up = -1, all = 0;  // -1: not known
+      if (states_ && states_->l.ok) {
+        auto ts = docker::targets(states_->l, pin.target);
+        all = (int)ts.size();
+        if (all) up = 0;
+        for (auto* t : ts) up += t->running();
+      }
+      AppendMenuW(m, MF_STRING | (up >= 0 && up == all ? MF_GRAYED : 0), kService0, L"Start");
+      AppendMenuW(m, MF_STRING | (up == 0 ? MF_GRAYED : 0), kService0 + 1, L"Stop");
+      AppendMenuW(m, MF_STRING | (up == 0 ? MF_GRAYED : 0), kService0 + 2, L"Restart");
+      AppendMenuW(m, MF_STRING, kService0 + 3, L"Open its web page");
+      verbs = {"start", "stop", "restart", "page"};
+    } else if (pin.service == "github") {
+      static const wchar_t* const names[] = {L"Open the repository", L"Releases", L"Issues", L"Pull requests", L"Actions"};
+      int now = (int)repoOpensFor(pin, app_.cfg.connectors);
+      for (int i = 0; i < 5; i++) {
+        AppendMenuW(m, MF_STRING, kService0 + (UINT)i, names[i]);
+        verbs.push_back(kRepoVerbs[i]);
+      }
+      SetMenuDefaultItem(m, kService0 + (UINT)now, FALSE);
+    }
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+  } else if (has && !win) {
     AppendMenuW(m, MF_STRING, kNew, it->windows ? L"Open new window" : L"Open");
     if (pin.kind != Pin::Kind::Url) AppendMenuW(m, MF_STRING, kAdmin, L"Run as administrator");
     if (pin.kind != Pin::Kind::Url) AppendMenuW(m, MF_STRING, kWhere, L"Open file location");
@@ -856,6 +925,11 @@ void Overlay::contextMenu(POINT sp) {
   if (!visible_ || layout_->closing) return;
   lastTick_ = nowSec();
   busy_ = true;
+  if (cmd >= kService0 && cmd - kService0 < verbs.size()) {
+    launchService(pin, app_.cfg.connectors, verbs[cmd - kService0]);
+    close(Why::Launched);
+    return;
+  }
   switch (cmd) {
     case kNew: commit(pk, true, false); break;
     case kAdmin: commit(pk, true, true); break;
@@ -909,6 +983,18 @@ LRESULT Overlay::handle(UINT m, WPARAM w, LPARAM l) {
       open(false);
       return 0;
     case kShotMsg: captureArrived((void*)l); return 0;
+    case kStatesMsg: {
+      std::unique_ptr<DockerStates> s((DockerStates*)l);
+      int up = 0;
+      for (auto& c : s->l.list) up += c.running();
+      logf("overlay: docker %s, %zu containers, %d running", s->l.ok ? "answers" : "does not answer", s->l.list.size(), up);
+      states_ = std::move(s);  // the newest there is, whichever opening asked: one question is out at a time
+      if (visible_ && layout_ && !layout_->closing) {
+        markDocker(layout_->model, *states_, app_.cfg.connectors);
+        busy_ = dirty_ = true;
+      }
+      return 0;
+    }
     case WM_MOUSEACTIVATE: return MA_ACTIVATE;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: {

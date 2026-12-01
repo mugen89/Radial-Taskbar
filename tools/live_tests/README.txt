@@ -7,6 +7,10 @@ python -X utf8 stress.py vinyl,comic 3 radial        only the wheel, these skins
 python -X utf8 leak.py paper 80                      80 openings: handles and memory
 python -X utf8 open_times.py clockwork radial 6      opening and frame times
 
+python -X utf8 connectors.py                         containers on the wheel: asking what runs, clicks that stop and start, 30 openings
+python -X utf8 connectors_page.py                    the "..." button, Docker's list, adding a project, the Connectors page
+                                                     (both use a stand-in Docker engine, never the real one, and open nothing in a browser)
+
 python -X utf8 settings_pace.py vinyl                how fast the settings window opens, scrolls and follows the mouse
 python -X utf8 hostile.py                            skins that want to do harm: memory, a lying sound file, impossible slowness
 

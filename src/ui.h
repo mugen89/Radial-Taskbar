@@ -74,7 +74,8 @@ class Ui {
   bool segmented(uint32_t id, RectF r, int& idx, const std::vector<std::wstring>& opts);
   bool radio(uint32_t id, RectF r, std::wstring_view label, bool on, std::wstring_view desc = {});
   bool combo(uint32_t id, RectF r, int& idx, const std::vector<std::wstring>& opts);
-  bool textBox(uint32_t id, RectF r, std::wstring& s, std::wstring_view hint = {}, const wchar_t* icon = nullptr, bool* entered = nullptr);
+  // secret: shown as dots, and it cannot be copied out again
+  bool textBox(uint32_t id, RectF r, std::wstring& s, std::wstring_view hint = {}, const wchar_t* icon = nullptr, bool* entered = nullptr, bool secret = false);
   bool colorBox(uint32_t id, RectF r, Color& c);
   bool link(uint32_t id, RectF r, std::wstring_view s, float size = 13.f);
   void tooltip(RectF r, std::wstring_view s);
